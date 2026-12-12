@@ -14,21 +14,24 @@ KeyPin is a lightweight macOS menu bar utility that helps keep your preferred in
 
 ### Menu Bar Interaction
 
-1. **Initial Setup**: Open KeyPin, choose an enabled input source to keep, and decide whether to enable keeping right away and launch at login.
-2. **Everyday Control**: Click the input source icon in your menu bar anytime to change the target or pause enforcement.
+1. **On first launch**, click “Use Current Source” or choose another source and click “Continue”. Confirm whether to pin it now and launch at login. Choose “Set up later” to skip.
+2. **For everyday use**, click the input source icon in the menu bar. The switch controls pinning, and the list shows the sources available on your Mac.
 
 | Goal | Action | Details |
 | --- | --- | --- |
-| **Keep an input source** | Click it in the panel list | Immediately switches to it and enables automatic keeping |
-| **Switch sources freely** | Choose the top item “Follow system” | Pauses keeping, remembers your target, and leaves the current source untouched |
+| **Pin an input source** | Click a source in the list | Switches to it and turns pinning on, even when paused |
+| **Switch sources freely** | Turn off “Pin input source” | Leaves your current source unchanged and remembers your choice |
+| **Resume pinning** | Turn the switch back on | Returns to the saved source. If you’ve never picked one, the panel shows which current source it will pin |
+| **Quickly pause or resume** | Option-click the menu bar icon or press ⇧⌘P in the main panel | Option-click requires completed setup and an available saved source |
+| **Search input sources** | Press ⌘F and enter a name or source ID | Move with ↑ ↓, confirm with Return and clear the search with Esc |
 | **Start automatically on login** | Turn on “Launch at login” in Settings | Automatically launches when you log in to your Mac session and stays in the menu bar |
 | **Change interface language** | Select your language in Settings | Supports 5 built-in languages |
-| **Quit application** | Click “Quit” at the bottom of the main panel | Closing the main window leaves KeyPin running in the menu bar |
+| **Quit application** | Click “Quit KeyPin” at the bottom of the main panel or press ⌘Q | Closing the main window leaves KeyPin running in the menu bar |
 
 ### Icon and Status Feedback
 
-- **Menu Bar Icon**: The menu bar displays the artwork of the input source macOS is currently using (falling back to KeyPin's keyboard glyph if the source lacks an icon). When set to “Follow system”, the icon appears dimmed.
-- **Target vs. Current**: When keeping is enabled, the checkmark (✓) marks the target input source; when paused, it moves to “Follow system”. The “Current” badge always indicates the input source macOS is actively using in real time.
+- **The menu bar icon** shows the input source macOS is using. It falls back to a keyboard glyph when artwork is missing and dims when paused. Hover to see the status and available shortcut.
+- **A checkmark (✓)** identifies the pinned source. “Current” identifies the source macOS is using. Pausing removes the checkmark and shows your saved choice below the switch.
 - **Conflict backoff**: Repeated switching within one app temporarily pauses automatic keeping and shows a retry prompt, limiting input-source and focus contention. Persistent conflicts extend the pause; switching apps or explicitly retrying resumes keeping.
 
 For detailed panel mechanics, onboarding flows, and state definitions, see the [Interface and Behavior Reference](docs/behavior.md) (in Chinese).

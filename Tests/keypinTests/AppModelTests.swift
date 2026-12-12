@@ -34,6 +34,26 @@ final class AppModelTests: XCTestCase {
         }
     }
 
+    func testDuplicateNamesAreDisambiguatedUntilTheCatalogChanges() {
+        let store = Store()
+        let other = InputChoice(id: "vendor.abc", name: "ABC")
+        store.choices.append(other)
+        store.config.sourceID = other.id
+        let model = AppModel(services: store.services, isPreview: true)
+        model.refresh()
+        XCTAssertEqual(model.duplicateSourceNames, ["ABC"])
+        XCTAssertEqual(model.menuSourceName, "ABC · abc")
+        XCTAssertEqual(model.pinnedName, "ABC · vendor.abc")
+        XCTAssertEqual(model.sourceLabel(store.choices[1]), "IME")
+        store.choices.removeLast()
+        model.refresh()
+        XCTAssertTrue(model.duplicateSourceNames.isEmpty)
+        XCTAssertEqual(model.menuSourceName, "ABC")
+        XCTAssertNil(model.pinnedName)
+        XCTAssertTrue(model.targetMissing)
+        XCTAssertEqual(store.writes, 0)
+    }
+
     func testConflictPauseIsVisibleAndRetryableWithoutChangingSavedIntent() {
         let store = Store(); store.config = Config(sourceID: "ime", enabled: true, language: "en")
         store.conflictPaused = true
@@ -478,4 +498,108 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(store.cancellations, 1)
     }
 
+}
+
+extension AppModelTests {
+    func testSwitchRestoresTheSavedTargetWhileTheCurrentSourceIsDifferent() {
+        let store = Store()
+        store.config = Config(sourceID: "ime", enabled: true, language: "en", onboardingCompleted: true)
+        let model = AppModel(services: store.services, isPreview: true)
+        model.refresh()
+        model.setKeeping(false)
+        XCTAssertEqual(model.runtimeState, .paused)
+        XCTAssertEqual(model.resumeChoice, store.choices[1])
+        XCTAssertEqual(model.currentID, "abc")
+        XCTAssertTrue(store.callbacks.isEmpty)
+        model.setKeeping(true)
+        model.setKeeping(true)
+        XCTAssertEqual(store.writes, 2)
+        XCTAssertEqual(store.appliedConfigs.map(\.sourceID), ["ime"])
+        XCTAssertTrue(store.config.enabled)
+        XCTAssertEqual(model.currentID, "abc")
+        XCTAssertEqual(model.runtimeState, .switching)
+    }
+
+    func testOnlyAnExplicitPanelActionCanPinCurrentAfterSkipping() {
+        let store = Store()
+        store.config = Config(sourceID: nil, enabled: false, onboardingCompleted: true)
+        let model = AppModel(services: store.services, isPreview: true)
+        model.refresh()
+        XCTAssertTrue(model.canToggleKeeping)
+        XCTAssertFalse(model.canQuickToggle)
+        XCTAssertFalse(model.toggleSavedChoice())
+        XCTAssertEqual(store.writes, 0)
+        XCTAssertEqual(model.resumeChoice, store.current)
+        model.setKeeping(true)
+        XCTAssertEqual(store.appliedConfigs.map(\.sourceID), ["abc"])
+        XCTAssertEqual(store.writes, 1)
+    }
+
+    func testSwitchDoesNotAdoptAnotherSourceWhenTheSavedOneDisappears() {
+        let store = Store()
+        store.config = Config(sourceID: "ime", enabled: false, onboardingCompleted: true)
+        let model = AppModel(services: store.services, isPreview: true)
+        model.refresh()
+        XCTAssertTrue(model.canQuickToggle)
+        store.choices.removeLast()
+        model.setKeeping(true)
+        XCTAssertFalse(model.canToggleKeeping)
+        XCTAssertFalse(model.toggleSavedChoice())
+        XCTAssertNil(model.resumeChoice)
+        XCTAssertEqual(model.pinnedID, "ime")
+        XCTAssertEqual(store.writes, 0)
+        XCTAssertTrue(store.callbacks.isEmpty)
+    }
+
+    func testQuickToggleRechecksConfigAndWillNotInterruptSetupOrHideFailedSaves() {
+        let store = Store()
+        store.config.onboardingCompleted = true
+        let model = AppModel(services: store.services, isPreview: true)
+        model.refresh()
+        model.beginSetup()
+        XCTAssertFalse(model.toggleSavedChoice())
+        model.skipSetup()
+        store.saveError = true
+        XCTAssertFalse(model.toggleSavedChoice())
+        XCTAssertEqual(model.notices.map(\.id), [.save])
+        XCTAssertTrue(store.appliedConfigs.isEmpty)
+        store.saveError = false
+        store.config.sourceID = "ime"
+        XCTAssertTrue(model.toggleSavedChoice())
+        XCTAssertEqual(store.appliedConfigs.map(\.sourceID), ["ime"])
+        XCTAssertTrue(model.toggleSavedChoice())
+        XCTAssertEqual(store.cancellations, 1)
+        XCTAssertEqual(store.writes, 2)
+        store.loadError = true
+        XCTAssertFalse(model.toggleSavedChoice())
+        XCTAssertEqual(model.notices.map(\.id), [.configuration])
+        XCTAssertFalse(model.canToggleKeeping)
+        XCTAssertEqual(store.writes, 2)
+    }
+
+    func testNoticesKeepIndependentRecoveryActionsAndClearOnlyResolvedFailures() {
+        let store = Store()
+        store.config.enabled = true
+        let model = AppModel(services: store.services, isPreview: true)
+        model.refresh()
+        store.loginError = true
+        model.setLogin(true)
+        store.saveError = true
+        model.setLanguage("ja")
+        model.receiveAutomaticOutcome(.failed("switch"))
+        XCTAssertEqual(model.notices.map(\.id), [.save, .input, .login])
+        store.secure = true
+        model.receiveAutomaticOutcome(.secureInput)
+        XCTAssertEqual(model.notices.map(\.id), [.save, .secureInput, .login])
+        XCTAssertFalse(model.canRetrySwitch)
+        store.secure = false
+        model.refresh()
+        XCTAssertEqual(model.notices.map(\.id), [.save, .login])
+        store.loginError = false
+        model.setLogin(true)
+        XCTAssertEqual(model.notices.map(\.id), [.save])
+        store.saveError = false
+        model.setLanguage("ja")
+        XCTAssertTrue(model.notices.isEmpty)
+    }
 }

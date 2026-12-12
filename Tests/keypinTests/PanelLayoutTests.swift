@@ -36,7 +36,7 @@ final class PanelLayoutTests: XCTestCase {
     @MainActor
     private func fittingSize<V: View>(_ view: V) -> CGSize {
         let host = NSHostingController(rootView: view)
-        let result = host.sizeThatFits(in: CGSize(width: 320, height: 10_000))
+        let result = host.sizeThatFits(in: CGSize(width: PanelMetrics.windowWidth, height: 10_000))
         XCTAssertTrue(result.width.isFinite && result.height.isFinite)
         XCTAssertGreaterThan(result.height, 0)
         return result
@@ -48,7 +48,7 @@ final class PanelLayoutTests: XCTestCase {
         let short = fittingSize(Panel(model: shortModel, inWindow: true))
         shortModel.pauseKeeping()
         let paused = fittingSize(Panel(model: shortModel, inWindow: true))
-        XCTAssertEqual(short.height, paused.height, accuracy: 1, "Selecting Follow system should not move the list or resize the panel")
+        XCTAssertEqual(short.height, paused.height, accuracy: 1, "Pausing should not move the list or resize the panel")
         let long = fittingSize(Panel(model: model(sourceCount: 12), inWindow: true))
         let veryLong = fittingSize(Panel(model: model(sourceCount: 200), inWindow: true))
 
@@ -63,13 +63,13 @@ final class PanelLayoutTests: XCTestCase {
     func testFilteringLongListToOneOrZeroResultsKeepsItsViewport() async {
         let choices = (0..<20).map { InputChoice(id: "filter.\($0)", name: "Keyboard \($0)") }
         let full = fittingSize(SourceList(sources: choices, totalCount: choices.count, selectedID: nil,
-                                          currentID: choices[0].id, followSystem: FollowSystemChoice(selected: true, action: {}),
+                                          currentID: choices[0].id,
                                           onSelect: { _ in }).frame(width: 292))
         let filtered = fittingSize(SourceList(sources: [choices[7]], totalCount: choices.count, selectedID: nil,
-                                              currentID: choices[0].id, followSystem: FollowSystemChoice(selected: true, action: {}),
+                                              currentID: choices[0].id,
                                           onSelect: { _ in }).frame(width: 292))
         let noResults = fittingSize(SourceList(sources: [], totalCount: choices.count, selectedID: nil,
-                                               currentID: choices[0].id, followSystem: FollowSystemChoice(selected: true, action: {}),
+                                               currentID: choices[0].id,
                                           onSelect: { _ in }).frame(width: 292))
 
         XCTAssertEqual(full.height, filtered.height, accuracy: 1, "Typing a search must not move the panel under the pointer")
@@ -91,10 +91,43 @@ final class PanelLayoutTests: XCTestCase {
     @MainActor
     func testLongDiagnosticCannotPushPanelOutsideSmallDisplay() async {
         let model = model(sourceCount: 12)
-        model.warning = "Could not switch input sources: " + String(repeating: "The input method service did not respond. ", count: 16)
+        model.receiveAutomaticOutcome(.failed(String(repeating: "The input method service did not respond. ", count: 16)))
+        XCTAssertEqual(model.notices.first?.id, .input)
         for page: PanelPage in [.main, .settings] {
-            let size = fittingSize(Panel(model: model, inWindow: true, page: page, maximumHeight: 420))
-            XCTAssertLessThanOrEqual(size.height, 420, "Long diagnostic text must scroll without making the footer unreachable on \(page)")
+            for expanded in [false, true] {
+                let size = fittingSize(Panel(model: model, inWindow: true, page: page, maximumHeight: 420,
+                                            initiallyExpanded: expanded))
+                XCTAssertLessThanOrEqual(size.height, 420, "Long diagnostic text must scroll without making the footer unreachable on \(page)")
+                if expanded { XCTAssertEqual(size.height, 420, accuracy: 1, "The expanded message should fill the available space") }
+            }
+        }
+    }
+
+    @MainActor
+    func testWindowAndPopoverStayWithinShortDisplayAcrossAllPages() async {
+        for inWindow in [false, true] {
+            let expectedWidth = inWindow ? PanelMetrics.windowWidth : PanelMetrics.popoverWidth
+            for page: PanelPage in [.main, .settings, .about] {
+                let size = fittingSize(Panel(model: model(sourceCount: 200), inWindow: inWindow,
+                                            page: page, maximumHeight: 420))
+                XCTAssertEqual(size.width, expectedWidth, accuracy: 1)
+                XCTAssertLessThanOrEqual(size.height, 420)
+            }
+        }
+    }
+
+    @MainActor
+    func testSearchDoesNotResizeEitherPickerEvenForNoMatches() async {
+        for setup in [false, true] {
+            let model = model(sourceCount: 200, initialSetup: setup)
+            let sizes = ["", "ABC", "No match"].map { query in
+                fittingSize(Panel(model: model, inWindow: false, maximumHeight: 420, initialQuery: query))
+            }
+            for size in sizes {
+                XCTAssertEqual(size.width, PanelMetrics.popoverWidth, accuracy: 1)
+                XCTAssertEqual(size.height, sizes[0].height, accuracy: 1)
+                XCTAssertLessThanOrEqual(size.height, 420)
+            }
         }
     }
 

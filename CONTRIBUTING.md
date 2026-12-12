@@ -26,6 +26,8 @@ KEYPIN_ARCH=universal ./scripts/ci.sh
 ./scripts/preview.sh waiting zh-Hans light
 ./scripts/preview.sh error en light
 ./scripts/preview.sh long-error en light short
+./scripts/preview.sh long-error zh-Hans light short --expanded
+./scripts/preview.sh settings en dark --expanded
 ./scripts/preview.sh many en light popover
 ./scripts/preview.sh about zh-Hans light
 ./scripts/preview.sh about-update-ready zh-Hans light
@@ -38,6 +40,24 @@ KEYPIN_ARCH=universal ./scripts/ci.sh
 ./scripts/preview.sh first-source-gone en light
 ./scripts/preview.sh first-save-retry en light
 ./scripts/preview.sh delayed-switch en light
+./scripts/preview.sh skipped zh-Hans light
+./scripts/preview.sh paused-missing zh-Hant dark
+./scripts/preview.sh duplicates en light
+./scripts/preview.sh many-last en dark
+./scripts/preview.sh many zh-Hans light --query=ABC
+./scripts/preview.sh many en dark --query=no-match
+./scripts/preview.sh active zh-Hans light --snapshot=/tmp/keypin-panel.png
+```
+
+搜索预览可用 `--query=关键词` 指定初始查询。`--snapshot=绝对路径.png` 将当前预览的内容视图保存到指定位置后退出，父目录需要已存在。只渲染预览应用自己的内容，系统窗口边框和弹出层背后的桌面不包含在内。批量渲染可同时指定 `--smoke-test`，预览窗口在后台绘制，开关等系统控件会使用非活动配色。两种模式都会校验高度上限，主面板和引导还会检查顶部与底部是否绘制了可见控件。
+
+检查交互时，先在 `many-last` 确认末尾的已选行可见。用 ⌘F 搜索名称和 ID，检查一个结果或没有结果时面板高度稳定，↑ ↓ 只移动高亮，回车才确认。回到主面板后用 ⇧⌘P 或按住 ⌥ 点按菜单栏图标，验证暂停保留当前输入法，恢复时切回上次选择。再用 `first` 检查「使用当前输入法」只进入确认页，关闭立即保持后只保存目标。
+
+可选的完整界面检查会在当前 macOS 上渲染五种语言、浅色和深色、短屏幕、展开的帮助与错误、长列表及真实弹出面板。检查窗口宽高和过滤时的尺寸稳定性，截图和尺寸记录保存在 `build/panel-review/`，便于人工复查。需要有图形会话，旧版控件样式模拟不能替代在旧版 macOS 上运行。
+
+```sh
+./scripts/preview.sh --build-only
+python3 scripts/test-panel.py
 ```
 
 调试预览使用内存服务，不访问用户配置、不切换输入法、不注册登录项。预览包使用独立身份，release 不含预览入口。状态还包括 `missing`、`empty`、`failure`、`first-many`、`first-save-error`、`first-login-error`。`first-confirm` 直接进入引导确认页，`long-error` 提供长错误提示和长列表。关于页预览不连接更新源。

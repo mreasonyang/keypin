@@ -5,62 +5,107 @@ enum PanelPage: Equatable {
     case main
     case settings
     case about
+
+    var parent: PanelPage? {
+        switch self {
+        case .main: nil
+        case .settings: .main
+        case .about: .settings
+        }
+    }
 }
 
-/// The single surface shown in both the menu-bar popover and the standalone window.
-/// It sizes itself to its content so short lists never leave empty space.
+/// Both presentations use the same actions. Keep navigation and the primary
+/// controls outside overflow so even long diagnostics cannot hide them.
 struct Panel: View {
     @ObservedObject var model: AppModel
     @ObservedObject var updates: UpdateViewModel
-    var inWindow = false
-    var maximumHeight: CGFloat
+    let inWindow: Bool
+    let maximumHeight: CGFloat
+    let dismiss: () -> Void
     @State private var page: PanelPage
-    @State private var query = ""
-    @State private var setupQuery = ""
-    @State private var showsKeepingHelp = false
+    @State private var search = SourceSearch()
+    @State private var setupSearch = SourceSearch()
     @State private var screenHeight: CGFloat?
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var systemReducedTransparency
-    @Environment(\.previewReduceTransparency) private var previewReducedTransparency
-    private var reduceTransparency: Bool { systemReducedTransparency || previewReducedTransparency }
+    @State private var noticeHeight: CGFloat = 0
+    // Both ViewThatFits candidates must preserve disclosure state when
+    // expanding a section makes the panel start or stop scrolling.
+    @State private var expandedNotices: Set<PanelNotice.Kind> = []
+    @State private var showsHelp = false
+    @Environment(\.accessibilityReduceTransparency) private var systemReduced
+    @Environment(\.previewReduceTransparency) private var previewReduced
 
-    init(model: AppModel, updates: UpdateViewModel? = nil, inWindow: Bool = false, page: PanelPage = .main, maximumHeight: CGFloat = 580) {
+    init(model: AppModel, updates: UpdateViewModel? = nil, inWindow: Bool = false,
+         page: PanelPage = .main, maximumHeight: CGFloat = 580, initialQuery: String = "", initiallyExpanded: Bool = false,
+         dismiss: @escaping () -> Void = { NSApp.keyWindow?.performClose(nil) }) {
         self.model = model
         self.updates = updates ?? UpdateViewModel(info: AppBuildInfo(bundle: L10n.appBundle), isPreview: true)
         self.inWindow = inWindow
         self.maximumHeight = maximumHeight
+        self.dismiss = dismiss
         _page = State(initialValue: page)
+        _search = State(initialValue: SourceSearch(query: initialQuery))
+        _setupSearch = State(initialValue: SourceSearch(query: initialQuery))
+        if initiallyExpanded {
+            _expandedNotices = State(initialValue: Set(model.notices.map(\.id)))
+            _showsHelp = State(initialValue: true)
+        }
     }
 
-    private var filtered: [InputChoice] {
-        query.isEmpty ? model.sources : model.sources.filter { $0.name.localizedCaseInsensitiveContains(query) }
-    }
-
+    private var width: CGFloat { inWindow ? PanelMetrics.windowWidth : PanelMetrics.popoverWidth }
     private var heightLimit: CGFloat { min(maximumHeight, screenHeight ?? maximumHeight) }
-    private var headerHeight: CGFloat { (inWindow ? PanelMetrics.titlebarHeight : 38) + 10 }
+    private var showsMain: Bool { !model.showsOnboarding && page == .main }
+    private var modeHeight: CGFloat { showsMain ? 56 : 0 }
+    private var footerHeight: CGFloat {
+        if model.showsOnboarding { return PanelMetrics.setupFooterHeight }
+        return showsMain ? PanelMetrics.footerHeight : 0
+    }
+    private var available: CGFloat { max(1, heightLimit - PanelMetrics.titleHeight - modeHeight - footerHeight) }
+    private var pickerHeight: CGFloat {
+        // Leave room for search and padding. Shrink the list first, so a
+        // short display does not normally need two nested scrolling regions.
+        min(PanelMetrics.viewport, max(100, available - 52 - noticeHeight))
+    }
     private var scrollIdentity: String { "\(page)-\(model.showsOnboarding)-\(model.setupStep)" }
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-                .padding(.horizontal, PanelMetrics.padding)
-                .padding(.top, inWindow ? 0 : 10)
+            titleBar
+            if showsMain {
+                KeepingControl(model: model)
+                    .frame(height: modeHeight)
+                    .padding(.horizontal, PanelMetrics.padding + 5)
+            }
             ViewThatFits(in: .vertical) {
                 content.fixedSize(horizontal: false, vertical: true)
                 ScrollView { content }
                     .scrollIndicators(.visible)
-                    .frame(height: max(1, heightLimit - headerHeight))
+                    .frame(height: available)
                     .accessibilityIdentifier("panel-overflow")
                     .id(scrollIdentity)
             }
-            .frame(maxHeight: max(1, heightLimit - headerHeight))
+            .frame(maxHeight: available)
+            // A flexible frame here can lay out the adjacent controls beyond
+            // the intrinsic window bounds, even when sizeThatFits is correct.
+            .fixedSize(horizontal: false, vertical: true)
+            if model.showsOnboarding {
+                SetupActions(model: model, search: $setupSearch) {
+                    page = .main
+                    search = SourceSearch()
+                }
+                .frame(height: footerHeight)
+            } else if showsMain {
+                footer.frame(height: footerHeight)
+            }
         }
-        .frame(width: PanelMetrics.width)
+        .frame(width: width)
         .frame(maxHeight: heightLimit)
         .fixedSize(horizontal: false, vertical: true)
         .background {
-            if inWindow {
-                if reduceTransparency { Color(nsColor: .windowBackgroundColor) } else { WindowMaterial() }
+            if systemReduced || previewReduced {
+                Color(nsColor: .windowBackgroundColor)
+            } else if inWindow {
+                WindowMaterial()
             }
         }
         .ignoresSafeArea(.container, edges: .top)
@@ -70,312 +115,228 @@ struct Panel: View {
                 if screenHeight != height { screenHeight = height }
             }
         }
-        .animation(reduceMotion ? nil : .panelTransition(duration: 0.22), value: model.runtimeState)
-        .animation(reduceMotion ? nil : .panelTransition(duration: 0.22), value: model.warning)
-        .onChange(of: model.showsOnboarding) { showing in
-            if showing { setupQuery = "" }
-        }
-    }
-
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if model.showsOnboarding {
-                OnboardingView(model: model, query: $setupQuery)
-            } else {
-                switch page {
-                case .main: mainPage
-                case .settings: settingsPage
-                case .about: aboutPage
-                }
-            }
-        }
-        .padding(.horizontal, PanelMetrics.padding)
-        .padding(.bottom, PanelMetrics.padding)
-        .frame(width: PanelMetrics.width, alignment: .topLeading)
+        .onChange(of: model.showsOnboarding) { _ in setupSearch = SourceSearch() }
+        .onChange(of: model.notices) { _ in expandedNotices.removeAll() }
+        .onPreferenceChange(NoticeHeight.self) { noticeHeight = $0 }
     }
 
     @ViewBuilder private var shortcuts: some View {
         HiddenShortcut(key: "q") { NSApp.terminate(nil) }
+        HiddenShortcut(key: "w", action: dismiss)
+        // onExitCommand alone doesn't receive Escape when an accessory
+        // window has no focused control. The picker handles its own editor.
+        if model.showsOnboarding ? model.setupStep == 1 : page != .main {
+            HiddenShortcut(key: .escape, modifiers: [], action: escape)
+        }
         if !model.showsOnboarding {
-            HiddenShortcut(key: ",") { model.refreshLogin(); page = .settings }
+            HiddenShortcut(key: ",", action: showSettings)
         }
-        if inWindow { HiddenShortcut(key: "w") { NSApp.keyWindow?.performClose(nil) } }
+        if showsMain {
+            HiddenShortcut(key: "p", modifiers: [.command, .shift]) { model.setKeeping(!model.enabled) }
+        }
     }
 
-    // MARK: Main
+    private func showSettings() {
+        model.refreshLogin()
+        page = .settings
+    }
 
-    @ViewBuilder private var header: some View {
+    private func goBack() {
+        if let parent = page.parent { page = parent }
+    }
+
+    private func escape() {
         if model.showsOnboarding {
-            OnboardingHeader(model: model, inWindow: inWindow)
-        } else {
-            switch page {
-            case .main: mainHeader
-            case .settings: backHeader(L10n.text("ui.preferences"), to: .main)
-            case .about: backHeader(L10n.text("about.title"), to: .settings)
+            if model.setupStep == 1 { model.setupStep = 0 }
+            else if !setupSearch.cancel() {
+                if model.isInitialSetup { dismiss() }
+                else { model.skipSetup() }
             }
+        } else if page != .main {
+            goBack()
+        } else if !search.cancel() {
+            dismiss()
         }
     }
 
-    private var mainHeader: some View {
-        PanelHeader(inWindow: inWindow, title: L10n.text("app.name")) {
-            if !inWindow {
-                Image(nsImage: MenuBarIcon.image)
-                    .renderingMode(.template).resizable().scaledToFit()
-                    .frame(width: 20, height: 16)
-                    .foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+    private var title: String {
+        if model.showsOnboarding || showsMain { return L10n.text("app.name") }
+        return L10n.text(page == .settings ? "ui.preferences" : "about.title")
+    }
+
+    private var titleBar: some View {
+        ZStack {
+            Text(title).font(.system(size: 13, weight: .semibold))
+                .lineLimit(1).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 4) {
+                // Leave room for the traffic lights and macOS screen-sharing indicator.
+                if inWindow { Color.clear.frame(width: 68, height: 1) }
+                if !model.showsOnboarding, page != .main {
+                    ToolbarButton(symbol: "chevron.left", title: L10n.text("ui.back"), id: "back", action: goBack)
+                        .keyboardShortcut(.leftArrow, modifiers: .command)
+                }
+                Spacer(minLength: 0)
+                if model.showsOnboarding {
+                    Button(L10n.text(model.isInitialSetup ? "setup.skip" : "setup.cancel")) { model.skipSetup() }
+                        .buttonStyle(PanelButtonStyle())
+                        .disabled(model.loginBusy)
+                        .accessibilityIdentifier("setup-skip")
+                } else if showsMain {
+                    if let version = updates.pendingUpdateVersion {
+                        ToolbarButton(symbol: "arrow.down.circle.fill", title: L10n.format("about.update.available", version),
+                                      id: "review-available-update", action: updates.check)
+                            .disabled(!updates.canCheckForUpdates)
+                    }
+                    ToolbarButton(symbol: "gearshape", title: L10n.text("ui.preferences"),
+                                  id: "settings", shortcutHint: "⌘,", action: showSettings)
+                }
             }
-        } trailing: {
-            if let version = updates.pendingUpdateVersion {
-                Button { updates.check() } label: { Image(systemName: "arrow.down.circle.fill") }
-                    .buttonStyle(IconButtonStyle())
-                    .foregroundStyle(Color.accentColor)
-                    .help(L10n.format("about.update.available", version))
-                    .accessibilityLabel(L10n.format("about.update.available", version))
-                    .accessibilityIdentifier("review-available-update")
-                    .disabled(!updates.canCheckForUpdates)
+        }
+        .frame(height: PanelMetrics.titleHeight)
+        .padding(.horizontal, PanelMetrics.padding - 3)
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if model.showsOnboarding {
+                notices
+                OnboardingView(model: model, search: $setupSearch, available: available, escape: escape)
+            } else {
+                switch page {
+                case .main:
+                    if !visibleNotices.isEmpty {
+                        VStack(spacing: 8) { notices }
+                            .background {
+                                GeometryReader { proxy in
+                                    Color.clear.preference(key: NoticeHeight.self, value: proxy.size.height + 10)
+                                }
+                            }
+                    }
+                    SourcePicker(model: model, search: $search, viewport: pickerHeight, escape: escape)
+                    if model.sources.isEmpty {
+                        Button(L10n.text("setup.refresh"), action: model.refreshSourceArtwork)
+                            .frame(maxWidth: .infinity)
+                            .accessibilityIdentifier("source-refresh")
+                    }
+                case .settings:
+                    notices
+                    PreferencesView(model: model, updates: updates, showsHelp: $showsHelp) { page = .about }
+                case .about:
+                    AboutView(model: updates)
+                }
             }
-            Button { model.refreshLogin(); page = .settings } label: { Image(systemName: "gearshape") }
-                .buttonStyle(IconButtonStyle())
-                .help(L10n.text("ui.preferences"))
-                .accessibilityLabel(L10n.text("ui.preferences"))
-                .accessibilityIdentifier("settings")
+        }
+        .padding(.horizontal, PanelMetrics.padding)
+        .padding(.top, showsMain ? 4 : 8)
+        .padding(.bottom, showsMain || model.showsOnboarding ? 0 : PanelMetrics.padding)
+        .frame(width: width, alignment: .topLeading)
+    }
+
+    private var visibleNotices: [PanelNotice] {
+        model.notices.filter { notice in
+            if model.showsOnboarding { return notice.id == .save || notice.id == .configuration }
+            // The fixed status already explains why KeyPin is waiting.
+            return !(showsMain && notice.id == .secureInput && model.runtimeState == .secureInput)
         }
     }
 
-    private var mainPage: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let warning = model.warning { warningBanner(warning) }
-            if model.runtimeState.isTransient || model.runtimeState == .secureInput {
-                statusLine(model.runtimeState).padding(.horizontal, 4)
+    @ViewBuilder private var notices: some View {
+        ForEach(visibleNotices) { notice in
+            switch notice.id {
+            case .configuration:
+                NoticeView(notice: notice, expanded: $expandedNotices,
+                           actionTitle: L10n.text("ui.retry"), action: model.refresh, revealFile: {
+                               guard !model.isPreview else { return }
+                               NSWorkspace.shared.activateFileViewerSelecting([ConfigStore.file])
+                           })
+            case .input where model.canRetrySwitch:
+                NoticeView(notice: notice, expanded: $expandedNotices, actionTitle: L10n.text("ui.retry"), action: model.retry)
+            case .input where model.targetMissing:
+                NoticeView(notice: notice, expanded: $expandedNotices,
+                           actionTitle: L10n.text("setup.refresh"), action: model.refreshSourceArtwork)
+            case .login where showsMain:
+                NoticeView(notice: notice, expanded: $expandedNotices, actionTitle: L10n.text("ui.preferences"), action: showSettings)
+            default:
+                NoticeView(notice: notice, expanded: $expandedNotices)
             }
-            sourceSection
-            footer
-        }
-    }
-
-    private func statusLine(_ state: RuntimeState) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 5) {
-            Image(systemName: state.symbol)
-                .statusPulse(isActive: state.isTransient && !reduceMotion)
-                .font(.system(size: 10, weight: .bold))
-            Text(L10n.text(model.statusKey))
-                .font(.system(size: 11.5, weight: .medium))
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .foregroundStyle(state.isNeutral ? Color.secondary : state.tint)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("pin-status")
-    }
-
-    private func warningBanner(_ warning: String) -> some View {
-        let secure = model.runtimeState == .secureInput
-        return Banner(text: warning,
-                      symbol: secure ? "lock.shield.fill" : "exclamationmark.triangle.fill",
-                      tint: secure ? .indigo : .orange,
-                      actionTitle: model.canRetrySwitch ? L10n.text("ui.retry") : nil,
-                      action: model.canRetrySwitch ? { model.retry() } : nil)
-            .accessibilityIdentifier("warning")
-    }
-
-    private var sourceSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if model.sources.count > PanelMetrics.visibleRows || !query.isEmpty {
-                SearchField(text: $query, identifier: "source-search")
-            }
-            SourceList(sources: filtered, totalCount: model.sources.count, selectedID: model.enabled ? model.pinnedID : nil,
-                       currentID: model.currentID,
-                       followSystem: FollowSystemChoice(selected: !model.enabled, action: { model.pauseKeeping() }),
-                       sourceIcon: { model.sourceIcon(for: $0) }) { model.choose($0) }
-                .disabled(model.configError)
         }
     }
 
     private var footer: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 4) {
             Button { openKeyboardSettings(isPreview: model.isPreview) } label: {
                 Label(L10n.text("ui.keyboard-settings"), systemImage: "keyboard")
             }
-            .buttonStyle(QuietButtonStyle())
             .accessibilityIdentifier("keyboard-settings")
             Spacer(minLength: 4)
             Button { NSApp.terminate(nil) } label: {
-                Label(L10n.text("panel.quit"), systemImage: "power")
+                HStack(spacing: 7) {
+                    Text(L10n.text("panel.quit"))
+                    Text("⌘Q").font(.system(size: 11)).accessibilityHidden(true)
+                }
             }
-            .buttonStyle(QuietButtonStyle())
             .accessibilityIdentifier("quit")
         }
-        .padding(.horizontal, -4)
+        .buttonStyle(PanelButtonStyle())
+        .padding(.horizontal, PanelMetrics.padding - 2)
     }
+}
 
-    // MARK: Settings
+private struct NoticeHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
 
-    private func openDiagnosticLogs() {
-        guard !model.isPreview else { return }
-        do {
-            let directory = try DiagnosticLogStore.shared.prepareDirectory()
-            guard NSWorkspace.shared.open(directory) else { throw CocoaError(.fileReadUnknown) }
-        } catch {
-            let alert = NSAlert()
-            alert.messageText = L10n.text("warn.diagnostic-logs")
-            alert.runModal()
+/// The switch always describes the saved intent. Security, conflicts and
+/// temporary failures describe what is actually happening in the two labels.
+struct KeepingControl: View {
+    @ObservedObject var model: AppModel
+
+    private var detail: String {
+        if model.configError { return L10n.text("state.paused") }
+        switch model.runtimeState {
+        case .paused:
+            if let choice = model.resumeChoice {
+                return L10n.format(model.pinnedID == nil ? "ui.pin-current" : "ui.resume-source", model.sourceLabel(choice))
+            }
+            return L10n.text(model.targetMissing ? "warn.missing-short" : "ui.follow-system")
+        case .secureInput: return L10n.text("ui.secure-resume")
+        case .keeping:
+            if model.sources.count > PanelMetrics.visibleRows, let name = model.pinnedName {
+                return L10n.format("ui.pin-name", name)
+            }
+            return L10n.text("ui.keep-caption")
+        case .switching, .waiting:
+            return L10n.format(model.runtimeState == .switching ? "ui.switching-to" : "ui.waiting-for",
+                               model.pinnedName ?? model.menuSourceName)
+        default: return L10n.text(model.statusKey)
         }
     }
 
-    private func backHeader(_ title: String, to destination: PanelPage) -> some View {
-        PanelHeader(inWindow: inWindow, title: title) {
-            Button { page = destination } label: { Image(systemName: "chevron.left") }
-                .buttonStyle(IconButtonStyle())
-                .help(L10n.text("ui.back"))
-                .accessibilityLabel(L10n.text("ui.back"))
-                .accessibilityIdentifier("back")
-                .keyboardShortcut(.leftArrow, modifiers: .command)
-                .padding(.leading, -4)
-        } trailing: { EmptyView() }
-    }
-
-    private var settingsPage: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            settingsRow(L10n.text("panel.login")) {
-                ZStack {
-                    Toggle(L10n.text("panel.login"), isOn: Binding(get: { model.loginEnabled }, set: model.setLogin))
-                        .labelsHidden().toggleStyle(.switch).controlSize(.mini)
-                        .disabled(model.loginBusy)
-                        .opacity(model.loginBusy ? 0 : 1)
-                        .accessibilityHidden(model.loginBusy)
-                        .accessibilityHint(L10n.text("panel.login.caption"))
-                        .accessibilityIdentifier("login-enabled")
-                    if model.loginBusy {
-                        ProgressView().controlSize(.mini)
-                            .accessibilityLabel(L10n.text("state.updating"))
-                            .accessibilityIdentifier("login-progress")
-                    }
-                }
-                .frame(width: 36, height: 22)
-            }
-            .help(L10n.text("panel.login.caption"))
-
-            settingsRow(L10n.text("panel.language")) {
-                Menu {
-                    Picker(L10n.text("panel.language"), selection: Binding(get: { model.language ?? "" },
-                                                                           set: { model.setLanguage($0.isEmpty ? nil : $0) })) {
-                        Text(L10n.text("lang.system")).tag("")
-                        Divider()
-                        Text("English").tag("en")
-                        Text("简体中文").tag("zh-Hans")
-                        Text("繁體中文").tag("zh-Hant")
-                        Text("日本語").tag("ja")
-                        Text("한국어").tag("ko")
-                    }
-                    .pickerStyle(.inline)
-                } label: {
-                    Text(languageTitle).foregroundStyle(.secondary)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
-                .accessibilityLabel(L10n.text("panel.language"))
-                .accessibilityValue(languageTitle)
-                .accessibilityIdentifier("language")
-            }
-
-            if let warning = model.warning {
-                warningBanner(warning).padding(.top, 6)
-            }
-            settingsDivider
-
-            navigationRow(title: L10n.text("setup.reopen"), accessory: "chevron.right", id: "setup-reopen") {
-                model.beginSetup()
-            }
-            .disabled(model.configError || model.loginBusy)
-            navigationRow(title: L10n.text("ui.keyboard-settings"), accessory: "arrow.up.forward", id: "settings-keyboard") {
-                openKeyboardSettings(isPreview: model.isPreview)
-            }
-            navigationRow(title: L10n.text("ui.diagnostic-logs"), accessory: "folder", id: "diagnostic-logs") {
-                openDiagnosticLogs()
-            }
-            .help(L10n.text("ui.diagnostic-logs-help"))
-            settingsRow(L10n.text("panel.diagnostic-metadata")) {
-                Toggle(L10n.text("panel.diagnostic-metadata"),
-                       isOn: Binding(get: { model.diagnosticMetadataEnabled }, set: model.setDiagnosticMetadataEnabled))
-                    .labelsHidden().toggleStyle(.switch).controlSize(.mini)
-                    .accessibilityLabel(L10n.text("panel.diagnostic-metadata"))
-                    .accessibilityHint(L10n.text("panel.diagnostic-metadata-help"))
-                    .accessibilityIdentifier("diagnostic-metadata")
-            }
-            Text(L10n.text("panel.diagnostic-metadata-help"))
-                .font(.system(size: 10.5)).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 8).padding(.bottom, 6)
-            navigationRow(title: L10n.text("about.title"), accessory: updates.pendingUpdateVersion == nil ? "chevron.right" : "arrow.down.circle.fill", id: "about") { page = .about }
-
-            settingsDivider
-            DisclosureGroup(isExpanded: $showsKeepingHelp) {
-                Text(L10n.text("ui.how-body"))
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
-            } label: {
-                Text(L10n.text("ui.how-title"))
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
-            }
-            .accessibilityIdentifier("keeping-help")
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-        }
-    }
-
-    private var languageTitle: String {
-        switch model.language {
-        case "en": "English"
-        case "zh-Hans": "简体中文"
-        case "zh-Hant": "繁體中文"
-        case "ja": "日本語"
-        case "ko": "한국어"
-        default: L10n.text("lang.system.short")
-        }
-    }
-
-    /// One alignment grid for preferences and navigation, with no nested cards.
-    private func settingsRow<Trailing: View>(_ title: String, @ViewBuilder trailing: () -> Trailing) -> some View {
+    var body: some View {
+        let state = model.runtimeState
+        let hint = L10n.text(model.enabled ? "ui.pause" : "ui.resume")
         HStack(spacing: 12) {
-            Text(title).foregroundStyle(.primary)
-                .fixedSize(horizontal: false, vertical: true)
-                .layoutPriority(1)
-            Spacer(minLength: 0)
-            trailing().fixedSize()
-        }
-        .font(.system(size: 12.5))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-
-    private var settingsDivider: some View {
-        Divider().padding(.horizontal, 8).padding(.vertical, 6)
-    }
-
-    private func navigationRow(title: String, accessory: String, id: String,
-                               action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            settingsRow(title) {
-                Image(systemName: accessory)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 14)
-                    .accessibilityHidden(true)
+            PinKey(symbol: state == .paused ? "pin.slash" : state.symbol, active: state == .keeping)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(L10n.text("ui.keep")).font(.system(size: 15, weight: .semibold))
+                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .truncationMode(.middle)
             }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L10n.text("ui.keep"))
+            .accessibilityValue(detail)
+            .help(detail)
+            .accessibilityIdentifier("pin-status")
+            Toggle(L10n.text("ui.keep"), isOn: Binding(get: { model.enabled }, set: model.setKeeping))
+                .toggleStyle(.switch).labelsHidden()
+                .disabled(!model.canToggleKeeping)
+                .help(model.canToggleKeeping ? hint + "  ⇧⌘P" : detail)
+                .accessibilityLabel(L10n.text("ui.keep"))
+                .accessibilityHint(model.canToggleKeeping ? hint : detail)
+                .accessibilityIdentifier("keeping-enabled")
         }
-        .buttonStyle(RowButtonStyle(radius: 7))
-        .help(title)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier(id)
-    }
-
-    // MARK: About
-
-    private var aboutPage: some View {
-        AboutView(model: updates)
     }
 }

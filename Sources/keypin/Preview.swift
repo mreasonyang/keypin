@@ -44,10 +44,15 @@ enum Preview {
             if state == "settings-login-error" { loginFailed = true }
             if state == "first-login-error" { loginFailed = true; failed = true }
             if state == "paused" { config.enabled = false; current = choices[0] }
+            if state == "skipped" { config.sourceID = nil; config.enabled = false }
+            if state == "paused-missing" { config.sourceID = "missing"; config.enabled = false }
+            if state == "duplicates" {
+                choices.append(InputChoice(id: "demo.other.abc", name: choices[0].name))
+            }
             if state == "missing" { config.sourceID = "missing" }
             if state == "empty" || state == "first-empty" || state == "first-refresh" {
                 choices = []
-                config = Config(sourceID: nil, enabled: false, language: language)
+                config = Config(sourceID: nil, enabled: false, language: language, onboardingCompleted: state == "empty")
             }
             if state == "failure" { failed = true; config.enabled = false }
             if state == "secure" { secure = true; current = choices[0] }
@@ -55,9 +60,13 @@ enum Preview {
             if state == "conflict" { conflictPaused = true; current = choices[0] }
             if state == "delayed-switch" { switchDelay = 15 }
             if state == "waiting" || state == "error" || state == "retry-success" { current = choices[0] }
-            if state == "many" || state == "first-many" || state == "long-error" || state == "many-200" {
-                let count = state == "many-200" ? 198 : 12
+            if ["many", "first-many", "long-error", "many-200", "many-last"].contains(state) {
+                let count = state == "many-200" || state == "many-last" ? 198 : 12
                 choices += (1...count).map { InputChoice(id: "demo.\($0)", name: "\($0) · Extended Keyboard Input Source — Long Name") }
+                if state == "many-last" {
+                    current = choices[count + 1]
+                    config.sourceID = current.id
+                }
             }
             if state == "long-name" || state == "first-long-name" {
                 choices[1] = InputChoice(id: choices[1].id,
@@ -160,36 +169,92 @@ enum Preview {
         controller.previewLegacyAppearance = arguments.contains("legacy")
         controller.previewPopover = arguments.contains("popover")
         controller.previewHeight = arguments.contains("short") ? 420 : nil
+        controller.previewExpanded = arguments.contains("--expanded")
+        if let query = arguments.first(where: { $0.hasPrefix("--query=") }) {
+            controller.previewQuery = String(query.dropFirst("--query=".count))
+        }
         configureTransitions(state: state, store: store, model: controller.model)
         controller.launchMode = .explicitWindow
         NSApplication.shared.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
-        if state == "first-confirm" || arguments.contains("--smoke-test") {
+        let snapshot = arguments.first { $0.hasPrefix("--snapshot=") }.map { String($0.dropFirst("--snapshot=".count)) }
+        // A single snapshot captures key-window colors. Batch smoke tests
+        // stay in the background even when they also write snapshots.
+        controller.previewInBackground = arguments.contains("--smoke-test")
+        let renderOnce = controller.previewInBackground || snapshot != nil
+        if state == "first-confirm" || renderOnce {
             // Exercise real window creation and layout on CI's older macOS runtime.
             // This entry point only exists in debug builds with in-memory services.
             launchObserver = NotificationCenter.default.addObserver(
                 forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main
             ) { _ in
-                if let launchObserver { NotificationCenter.default.removeObserver(launchObserver) }
-                launchObserver = nil
                 DispatchQueue.main.async {
+                    if let launchObserver { NotificationCenter.default.removeObserver(launchObserver) }
+                    launchObserver = nil
                     if state == "first-confirm" {
                         controller.model.setupSourceID = "demo.squirrel"
                         controller.model.setupStep = 1
                     }
-                    guard arguments.contains("--smoke-test") else { return }
+                    guard renderOnce else { return }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                        guard let window = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
-                              let view = window.contentView,
+                        guard let view = controller.previewContentView, view.window?.isVisible == true,
                               view.bounds.width >= 300, view.bounds.height >= 100,
-                              view.bounds.height <= 900 else { exit(1) }
+                              view.bounds.height <= (controller.previewHeight ?? 580) + 1 else { exit(1) }
                         view.layoutSubtreeIfNeeded()
                         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(2) }
                         view.cacheDisplay(in: view.bounds, to: bitmap)
+                        // A valid ideal size alone cannot catch headers and footers
+                        // laid out beyond the hosting view's visible rectangle.
+                        if !controller.previewSettings && !controller.previewAbout {
+                            guard hasControlsAtBothEdges(bitmap, height: view.bounds.height) else {
+                                fputs("Missing header or footer in preview\n", stderr)
+                                exit(5)
+                            }
+                        }
+                        if let snapshot {
+                            // A popover's backdrop belongs to the system, outside
+                            // the view. Composite only its transparent pixels over
+                            // the native window color, never over desktop contents.
+                            if controller.previewPopover, let context = NSGraphicsContext(bitmapImageRep: bitmap) {
+                                NSGraphicsContext.saveGraphicsState()
+                                NSGraphicsContext.current = context
+                                view.effectiveAppearance.performAsCurrentDrawingAppearance {
+                                    NSColor.windowBackgroundColor.setFill()
+                                    NSRect(origin: .zero, size: bitmap.size).fill(using: .destinationOver)
+                                }
+                                NSGraphicsContext.restoreGraphicsState()
+                            }
+                            guard let png = bitmap.representation(using: .png, properties: [:]) else { exit(3) }
+                            do { try png.write(to: URL(fileURLWithPath: snapshot)) }
+                            catch { fputs("Could not write preview: \(error)\n", stderr); exit(4) }
+                            print("\(state) \(language) \(appearance) \(view.bounds.size)")
+                        }
                         print("PASS: preview window rendered")
                         exit(0)
                     }
                 }
             }
+        }
+    }
+
+    /// Check for contrast in the first and last 34 pt, without committing
+    /// pixel snapshots or assuming a particular system font, accent or scale.
+    private static func hasControlsAtBothEdges(_ image: NSBitmapImageRep, height: CGFloat) -> Bool {
+        let band = Int(34 * CGFloat(image.pixelsHigh) / height)
+        return [0, image.pixelsHigh - band].allSatisfy { start in
+            var low: CGFloat = 1
+            var high: CGFloat = 0
+            for y in stride(from: start, to: start + band, by: 2) {
+                for x in stride(from: 4, to: image.pixelsWide - 4, by: 3) {
+                    guard let color = image.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                    let gray = (color.redComponent + color.greenComponent + color.blueComponent) / 3
+                    // In a popover the background is supplied by AppKit outside the host view.
+                    let value = gray * color.alphaComponent + (1 - color.alphaComponent) * 0.5
+                    low = min(low, value)
+                    high = max(high, value)
+                    if high - low > 0.15 { return true }
+                }
+            }
+            return false
         }
     }
 
@@ -201,7 +266,7 @@ enum Preview {
             bundleIdentifier: "app.keypin", isApplicationBundle: true)!
         let driver = UpdatePreviewDriver()
         driver.failsToStart = state == "about-update-failure"
-        driver.pendingUpdateVersion = state == "about-update-available" ? "0.0.16" : nil
+        driver.pendingUpdateVersion = state == "about-update-available" ? driver.availableVersion : nil
         let model = UpdateViewModel(info: AppBuildInfo(bundle: L10n.appBundle), configuration: configuration,
                                     makeDriver: { _ in driver })
         model.startIfAllowed(onboardingComplete: true)
@@ -209,6 +274,13 @@ enum Preview {
     }
 
     private final class UpdatePreviewDriver: UpdateDriving {
+        // Always illustrate an upgrade, even after the real app version changes.
+        let availableVersion: String = {
+            let current = AppBuildInfo(bundle: L10n.appBundle).version ?? "0.0.0"
+            var components = current.components(separatedBy: ".")
+            let patch = components.popLast().flatMap(Int.init) ?? 0
+            return (components + [String(patch + 1)]).joined(separator: ".")
+        }()
         var failsToStart = false
         var canCheckForUpdates = true
         var automaticallyChecksForUpdates = false { didSet { onChange?() } }
@@ -218,7 +290,7 @@ enum Preview {
         func start() throws { if failsToStart { throw URLError(.unknown) } }
         func checkForUpdates() {
             // Clicking Check discovers the fixture; Review dismisses its reminder.
-            pendingUpdateVersion = pendingUpdateVersion == nil ? "0.0.16" : nil
+            pendingUpdateVersion = pendingUpdateVersion == nil ? availableVersion : nil
             onChange?()
         }
     }

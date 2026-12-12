@@ -59,9 +59,17 @@ struct AppServices {
     }
 }
 
+/// Keep independent failures separate so the panel offers the right recovery action.
+struct PanelNotice: Identifiable, Equatable {
+    enum Kind { case configuration, save, input, secureInput, login }
+    let id: Kind
+    let message: String
+}
+
 final class AppModel: ObservableObject {
     static let shared = AppModel()
     @Published var sources: [InputChoice] = []
+    private(set) var duplicateSourceNames: Set<String> = []
     @Published var currentName = ""
     @Published var currentID = ""
     @Published private(set) var currentSourceIcon: NSImage = MenuBarIcon.image
@@ -71,7 +79,8 @@ final class AppModel: ObservableObject {
     @Published var loginBusy = false
     @Published var switching = false
     @Published var language: String?
-    @Published var warning: String?
+    @Published private(set) var notices: [PanelNotice] = []
+    var warning: String? { notices.isEmpty ? nil : notices.map(\.message).joined(separator: "\n") }
     @Published private(set) var diagnosticMetadataEnabled = false
     @Published private(set) var secureInput = false
     @Published private(set) var automaticSwitching = false
@@ -87,6 +96,10 @@ final class AppModel: ObservableObject {
     private let services: AppServices
     private struct SwitchWarning {
         let outcome: SwitchOutcome
+
+        var notice: PanelNotice? {
+            message.map { PanelNotice(id: outcome == .secureInput ? .secureInput : .input, message: $0) }
+        }
 
         var message: String? {
             switch outcome {
@@ -115,9 +128,42 @@ final class AppModel: ObservableObject {
         self.isPreview = isPreview
     }
 
-    var pinnedName: String? { sources.first { $0.id == pinnedID }?.name }
+    func sourceLabel(_ choice: InputChoice) -> String {
+        duplicateSourceNames.contains(choice.name) ? "\(choice.name) · \(choice.id)" : choice.name
+    }
+
+    var pinnedName: String? { sources.first { $0.id == pinnedID }.map(sourceLabel) }
     var targetMissing: Bool { pinnedID != nil && pinnedName == nil }
     var canEnable: Bool { pinnedName != nil && !configError }
+    /// After skipping setup, the switch can pin the current source. A removed
+    /// saved source must never silently fall back to a different keyboard.
+    var resumeChoice: InputChoice? {
+        let id = pinnedID ?? currentID
+        guard !configError, !id.isEmpty else { return nil }
+        return sources.first { $0.id == id }
+    }
+    var canToggleKeeping: Bool { !configError && (enabled || resumeChoice != nil) }
+    var canQuickToggle: Bool {
+        !showsOnboarding && !needsOnboarding && pinnedID != nil && resumeChoice != nil
+    }
+
+    /// A menu-bar shortcut must not make an initial choice or hide a failed write.
+    func toggleSavedChoice() -> Bool {
+        refresh()
+        guard canQuickToggle else { return false }
+        let requested = !enabled
+        setKeeping(requested)
+        return enabled == requested && !configError && notices.isEmpty
+    }
+
+    func setKeeping(_ on: Bool) {
+        guard on != enabled, canToggleKeeping else { return }
+        if on {
+            if let choice = resumeChoice { choose(choice.id) }
+        } else {
+            pauseKeeping()
+        }
+    }
     var canRetrySwitch: Bool {
         !configError && !targetMissing && !switching && !automaticSwitching && !secureInput
             && (manualWarning != nil || (enabled && (automaticWarning != nil || conflictPaused)))
@@ -129,7 +175,9 @@ final class AppModel: ObservableObject {
                              failed: manualWarning != nil || (enabled && automaticWarning != nil),
                              configurationError: configError, conflictPaused: conflictPaused)
     }
-    var menuSourceName: String { currentName.isEmpty ? L10n.text("ui.follow-system") : currentName }
+    var menuSourceName: String {
+        currentName.isEmpty ? L10n.text("ui.follow-system") : sourceLabel(InputChoice(id: currentID, name: currentName))
+    }
 
     var statusKey: String { runtimeState.localizationKey }
 
@@ -193,9 +241,16 @@ final class AppModel: ObservableObject {
         let catalogChanged = sources != choices
         let current = services.current()
         artworkSourceIDs = Set(choices.map(\.id)).union([current.id])
-        if catalogChanged { sourceArtwork.removeAll() }
-        else { sourceArtwork = sourceArtwork.filter { artworkSourceIDs.contains($0.key) } }
-        if catalogChanged { sources = choices }
+        if catalogChanged {
+            sourceArtwork.removeAll()
+            // Keep identical names distinguishable even when a filter leaves only one match.
+            var names: Set<String> = []
+            duplicateSourceNames.removeAll()
+            for choice in choices where !names.insert(choice.name).inserted { duplicateSourceNames.insert(choice.name) }
+            sources = choices
+        } else {
+            sourceArtwork = sourceArtwork.filter { artworkSourceIDs.contains($0.key) }
+        }
         if currentName != current.name { currentName = current.name }
         if currentID != current.id { currentID = current.id }
         let icon = sourceIcon(for: current.id)
@@ -214,18 +269,21 @@ final class AppModel: ObservableObject {
             if manualWarning?.outcome == .secureInput { manualWarning = nil }
             if automaticWarning?.outcome == .secureInput { automaticWarning = nil }
         }
-        let nextWarning: String?
-        if configError { nextWarning = L10n.text("warn.config") }
+        var messages: [PanelNotice] = []
+        if configError { messages.append(PanelNotice(id: .configuration, message: L10n.text("warn.config"))) }
         else {
-            let runtimeWarning = manualWarning?.message ?? (enabled ? (targetMissing ? L10n.text("warn.missing") :
-                (conflictPaused ? L10n.text("warn.conflict") : automaticWarning?.message)) : nil)
+            let inputNotice: PanelNotice?
+            if enabled && targetMissing { inputNotice = PanelNotice(id: .input, message: L10n.text("warn.missing")) }
+            else if let manualWarning { inputNotice = manualWarning.notice }
+            else if conflictPaused { inputNotice = PanelNotice(id: .input, message: L10n.text("warn.conflict")) }
+            else { inputNotice = enabled ? automaticWarning?.notice : nil }
             // Keep the error detail, not a translated sentence, so changing the app
             // language also updates warnings that remain visible until recovery.
-            let messages = [saveErrorDetail.map { L10n.format("warn.save", $0) }, runtimeWarning,
-                            loginErrorDetail.map { L10n.format("warn.login", $0) }].compactMap { $0 }
-            nextWarning = messages.isEmpty ? nil : messages.joined(separator: "\n")
+            if let saveErrorDetail { messages.append(PanelNotice(id: .save, message: L10n.format("warn.save", saveErrorDetail))) }
+            if let inputNotice { messages.append(inputNotice) }
+            if let loginErrorDetail { messages.append(PanelNotice(id: .login, message: L10n.format("warn.login", loginErrorDetail))) }
         }
-        if warning != nextWarning { warning = nextWarning }
+        if notices != messages { notices = messages }
         services.recordDiagnostics(DiagnosticSnapshot(state: runtimeState, secureInput: secureInput,
             keepingEnabled: enabled, targetAvailable: pinnedName != nil,
             currentMatchesTarget: currentID == pinnedID, configurationError: configError))
@@ -282,15 +340,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func choose(_ id: String) {
+    @discardableResult
+    func choose(_ id: String) -> Bool {
         // The source can be removed while the panel is open, before the next notification.
         // Validate against the current catalog before committing a new target.
         refresh()
-        guard sources.contains(where: { $0.id == id }), !configError else { return }
+        guard !id.isEmpty, sources.contains(where: { $0.id == id }), !configError else { return false }
         // A real source selection always means keep this source. Publish both values
         // together so enforcement never observes a new target with the old mode.
-        guard update({ $0.sourceID = id; $0.enabled = true }) else { return }
+        guard update({ $0.sourceID = id; $0.enabled = true }) else { return false }
         apply()
+        return true
     }
 
     func pauseKeeping() {
@@ -336,6 +396,15 @@ final class AppModel: ObservableObject {
     var setupSourceName: String? { sources.first { $0.id == setupSourceID }?.name }
     var isInitialSetup: Bool { needsOnboarding }
     var canFinishSetup: Bool { setupSourceName != nil && !configError && !loginBusy }
+
+    /// This is a shortcut to the confirmation step, never permission to write settings.
+    func confirmSetupChoice(_ id: String) {
+        guard showsOnboarding, setupStep == 0, !loginBusy else { return }
+        refresh()
+        guard !configError, !id.isEmpty, sources.contains(where: { $0.id == id }) else { return }
+        setupSourceID = id
+        setupStep = 1
+    }
 
     func beginSetup() {
         refresh()

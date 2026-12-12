@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import keypin
 
@@ -81,6 +82,61 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(store.writes, 0)
         XCTAssertTrue(store.callbacks.isEmpty)
         XCTAssertTrue(store.loginChanges.isEmpty)
+    }
+
+    @MainActor
+    func testReturnReadsTheLatestKeyboardSelectionBeforeTheNextRender() async {
+        let store = Store()
+        let model = store.model()
+        var search = SourceSearch()
+        let button = SetupActions(model: model, search: Binding(get: { search }, set: { search = $0 })) {
+            XCTFail("Choosing a source should not finish setup")
+        }
+        search.move(by: 1, in: model.sources, from: model.currentID)
+        button.advance()
+        XCTAssertEqual(model.setupSourceID, "ime")
+        XCTAssertEqual(model.setupStep, 1)
+        model.setupStep = 0
+        search.updateQuery("no match")
+        button.advance()
+        XCTAssertEqual(model.setupStep, 0)
+        search.updateQuery("abc")
+        button.advance()
+        XCTAssertEqual(model.setupSourceID, "abc")
+        XCTAssertEqual(model.setupStep, 1)
+        XCTAssertTrue(store.events.isEmpty)
+    }
+
+    func testUsingTheCurrentSourceOnlyPreparesConfirmation() {
+        let store = Store()
+        let model = store.model()
+        model.confirmSetupChoice(model.currentID)
+        XCTAssertEqual(model.setupStep, 1)
+        XCTAssertEqual(model.setupSourceID, "abc")
+        XCTAssertEqual(store.config, .empty)
+        XCTAssertEqual(store.transactions, 0)
+        XCTAssertTrue(store.events.isEmpty)
+        model.confirmSetupChoice("ime")
+        XCTAssertEqual(model.setupSourceID, "abc", "Repeated confirmation must not change the draft")
+        model.finishSetup()
+        XCTAssertEqual(store.events, ["save", "apply"])
+        XCTAssertEqual(store.config.sourceID, "abc")
+        XCTAssertTrue(store.config.onboardingCompleted)
+    }
+
+    func testConfirmingARecentlyRemovedSourceStaysOnThePicker() {
+        let store = Store()
+        let model = store.model()
+        store.choices.removeLast()
+        model.confirmSetupChoice("ime")
+        XCTAssertEqual(model.setupStep, 0)
+        XCTAssertEqual(model.sources, store.choices)
+        XCTAssertNil(model.setupSourceID)
+        XCTAssertTrue(store.events.isEmpty)
+        model.skipSetup()
+        model.confirmSetupChoice("abc")
+        XCTAssertFalse(model.showsOnboarding)
+        XCTAssertNil(model.setupSourceID)
     }
 
     func testCompletedSetupDoesNotReplayForAnUnavailableTarget() {

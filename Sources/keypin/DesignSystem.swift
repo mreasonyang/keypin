@@ -1,544 +1,311 @@
 import AppKit
 import SwiftUI
 
-/// Shared layout constants. The panel sizes itself to its content; only the width is fixed.
 enum PanelMetrics {
-    static let width: CGFloat = 320
+    static let popoverWidth: CGFloat = 352
+    static let windowWidth: CGFloat = 388
     static let padding: CGFloat = 14
-    static let rowHeight: CGFloat = 36
+    static let titleHeight: CGFloat = 38
+    static let footerHeight: CGFloat = 42
+    static let setupFooterHeight: CGFloat = 62
+    static let rowHeight: CGFloat = 40
     static let rowSpacing: CGFloat = 2
-    /// Lists taller than this scroll, leaving half a row visible as a scroll hint.
     static let visibleRows = 6
-    /// Height of a titled window's title bar when the content view extends underneath it.
-    static let titlebarHeight: CGFloat = 30
-    /// Room for the close and minimize buttons in window mode.
-    static let trafficLightInset: CGFloat = 58
+    static let viewport = CGFloat(visibleRows) * (rowHeight + rowSpacing) + rowHeight / 2
 }
 
-// MARK: - State colors
+// MARK: - Materials and controls
 
-extension RuntimeState {
-    /// Color only reinforces the localized label and symbol; it never carries meaning alone.
-    var tint: Color {
-        switch self {
-        case .keeping: return .green
-        case .switching, .waiting: return .blue
-        case .secureInput: return .indigo
-        case .missingSource, .error, .conflictPaused: return .orange
-        case .setup: return .accentColor
-        case .paused, .stopped: return .gray
-        }
-    }
-
-    var isNeutral: Bool { self == .paused || self == .stopped }
-    var isTransient: Bool { self == .switching || self == .waiting }
-}
-
-// MARK: - Input source artwork
-
-/// Preserve native artwork; only monochrome template images inherit the text color.
-/// A fixed slot keeps differently proportioned input-method icons aligned.
-struct SourceArtwork: View {
-    let image: NSImage
-    var size: CGFloat = 24
-
-    var body: some View {
-        Image(nsImage: image)
-            .renderingMode(image.isTemplate ? .template : .original)
-            .resizable()
-            .scaledToFit()
-            .foregroundStyle(.primary)
-            .frame(width: size * 22 / 24, height: size * 18 / 24)
-            .frame(width: size, height: size)
-            .accessibilityHidden(true)
-    }
-}
-
-// MARK: - Surfaces
-
-/// A quiet platter on top of the window or popover material. Avoids stacking glass on glass.
-struct Surface: ViewModifier {
-    var radius: CGFloat = 14
-    var tint: Color? = nil
-    @Environment(\.accessibilityReduceTransparency) private var systemReduced
+/// Content sits on standard, legible surfaces. Glass is reserved for actions.
+private struct GroupSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduced
     @Environment(\.previewReduceTransparency) private var previewReduced
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        let reduced = systemReduced || previewReduced
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        let solid = reduced || previewReduced || contrast == .increased
         content
             .background {
-                ZStack {
-                    if reduced {
-                        shape.fill(Color(nsColor: .controlBackgroundColor))
-                    } else {
-                        shape.fill(Color.primary.opacity(scheme == .dark ? 0.06 : 0.045))
-                    }
-                    if let tint {
-                        shape.fill(LinearGradient(colors: [tint.opacity(reduced ? 0.14 : 0.18), tint.opacity(0.03)],
-                                                  startPoint: .topLeading, endPoint: .bottomTrailing))
-                    }
+                if solid {
+                    shape.fill(Color(nsColor: .controlBackgroundColor))
+                } else {
+                    shape.fill(Color.white.opacity(scheme == .dark ? 0.075 : 0.66))
                 }
             }
             .overlay {
-                shape.strokeBorder(contrast == .increased ? Color.primary.opacity(0.35)
-                                   : (tint ?? .primary).opacity(tint == nil ? 0.06 : 0.16), lineWidth: 1)
+                shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.42 : 0.09), lineWidth: 1)
+                    .allowsHitTesting(false)
             }
     }
 }
 
 extension View {
-    func surface(radius: CGFloat = 14, tint: Color? = nil) -> some View {
-        modifier(Surface(radius: radius, tint: tint))
+    func groupSurface() -> some View { modifier(GroupSurface()) }
+
+    func panelSwitch() -> some View {
+        labelsHidden().toggleStyle(.switch).controlSize(.small).fixedSize()
     }
 }
 
-/// The source picker is the main glass surface; setup keeps its existing quiet list.
-struct SourceListSurface: ViewModifier {
-    let usesGlass: Bool
-    @Environment(\.previewLegacyAppearance) private var legacyAppearance
-    @Environment(\.accessibilityReduceTransparency) private var systemReduced
+struct PanelActionStyle: ViewModifier {
+    var prominent = false
+    @Environment(\.previewLegacyAppearance) private var legacy
+    @Environment(\.accessibilityReduceTransparency) private var reduced
     @Environment(\.previewReduceTransparency) private var previewReduced
     @Environment(\.colorSchemeContrast) private var contrast
 
-    func body(content: Content) -> some View {
-        if #available(macOS 26.0, *), usesGlass && !legacyAppearance && !systemReduced && !previewReduced && contrast != .increased {
-            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-        } else {
-            content.surface(radius: 13)
-        }
-    }
-}
-
-/// Keep the system's native button treatment on each supported macOS release.
-struct SetupButtonStyle: ViewModifier {
-    var prominent = false
-    @Environment(\.previewLegacyAppearance) private var legacyAppearance
-
     @ViewBuilder func body(content: Content) -> some View {
-        if #available(macOS 26.0, *), !legacyAppearance {
-            if prominent { content.buttonStyle(.glassProminent) }
-            else { content.buttonStyle(.glass) }
+        if !prominent {
+            content.buttonStyle(.bordered)
+        } else if #available(macOS 26.0, *), !legacy && !reduced && !previewReduced && contrast != .increased {
+            content.buttonStyle(.glassProminent)
         } else {
-            if prominent { content.buttonStyle(.borderedProminent) }
-            else { content.buttonStyle(.bordered) }
+            content.buttonStyle(.borderedProminent)
         }
     }
 }
 
-extension Animation {
-    static func panelTransition(duration: TimeInterval) -> Animation {
-        if #available(macOS 14.0, *) { return .snappy(duration: duration) }
-        return .easeInOut(duration: duration)
-    }
-}
+/// Use the same hit area, pressed feedback and disabled contrast for text and row actions.
+struct PanelButtonStyle: ButtonStyle {
+    var isRow = false
 
-extension Image {
-    @ViewBuilder func statusPulse(isActive: Bool) -> some View {
-        if #available(macOS 14.0, *) {
-            self.symbolEffect(.pulse, options: .repeating, isActive: isActive)
-        } else {
-            self
-        }
-    }
-}
-
-// MARK: - Header
-
-/// Sits in the title bar area in window mode, next to the traffic lights, so no space is wasted.
-struct PanelHeader<Leading: View, Trailing: View>: View {
-    let inWindow: Bool
-    let title: String
-    @ViewBuilder var leading: Leading
-    @ViewBuilder var trailing: Trailing
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if inWindow { Color.clear.frame(width: PanelMetrics.trafficLightInset - PanelMetrics.padding, height: 1) }
-            leading
-            Text(title)
-                .font(.system(size: 13, weight: .semibold))
-                .lineLimit(1)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 8)
-            trailing
-        }
-        .frame(height: inWindow ? PanelMetrics.titlebarHeight : 28)
-        .padding(.bottom, 10)
-    }
-}
-
-// MARK: - Buttons
-
-/// Circular toolbar-style icon button with a hover state.
-struct IconButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HoverBody(configuration: configuration)
+        HoverBody(configuration: configuration, isRow: isRow)
     }
 
     private struct HoverBody: View {
         let configuration: Configuration
+        let isRow: Bool
         @State private var hovered = false
         @Environment(\.isEnabled) private var enabled
+        @Environment(\.colorSchemeContrast) private var contrast
 
         var body: some View {
+            let highlight = enabled && (hovered || configuration.isPressed)
+            let opacity = configuration.isPressed || contrast == .increased ? 0.15 : 0.075
             configuration.label
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(Color.primary.opacity(configuration.isPressed ? 0.14 : (hovered ? 0.08 : 0))))
-                .contentShape(Circle())
-                .opacity(enabled ? 1 : 0.4)
+                .font(isRow ? .body : .system(size: 12, weight: .medium))
+                .foregroundStyle(isRow || highlight || contrast == .increased ? Color.primary : .secondary)
+                .padding(.horizontal, isRow ? 0 : 7)
+                .frame(minWidth: 28, minHeight: 28)
+                .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.primary.opacity(highlight ? opacity : 0)))
+                .contentShape(Rectangle())
+                .opacity(enabled ? 1 : 0.5)
                 .onHover { hovered = $0 }
         }
     }
 }
 
-/// Small text button used in footers, with a capsule hover highlight.
-struct QuietButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HoverBody(configuration: configuration)
-    }
-
-    private struct HoverBody: View {
-        let configuration: Configuration
-        @State private var hovered = false
-        @Environment(\.isEnabled) private var enabled
-
-        var body: some View {
-            configuration.label
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(hovered ? .primary : .secondary)
-                .padding(.horizontal, 8)
-                .frame(height: 24)
-                .background(Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.12 : (hovered ? 0.06 : 0))))
-                .contentShape(Capsule())
-                .opacity(enabled ? 1 : 0.4)
-                .onHover { hovered = $0 }
-        }
-    }
-}
-
-/// Full-width row button for grouped lists.
-struct RowButtonStyle: ButtonStyle {
-    var radius: CGFloat = 9
-    func makeBody(configuration: Configuration) -> some View {
-        HoverBody(configuration: configuration, radius: radius)
-    }
-
-    private struct HoverBody: View {
-        let configuration: Configuration
-        let radius: CGFloat
-        @State private var hovered = false
-        @Environment(\.isEnabled) private var enabled
-
-        var body: some View {
-            configuration.label
-                .background(RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .fill(Color.primary.opacity(configuration.isPressed ? 0.10 : (hovered && enabled ? 0.05 : 0))))
-                .contentShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                .opacity(enabled ? 1 : 0.45)
-                .onHover { hovered = $0 }
-        }
-    }
-}
-
-// MARK: - Building blocks
-
-/// A colored rounded-square symbol, as used in System Settings.
-struct SettingIcon: View {
+struct ToolbarButton: View {
     let symbol: String
-    let color: Color
-    private var highlight: Color {
-        if #available(macOS 15.0, *) { return color.mix(with: .white, by: 0.15) }
-        let native = NSColor(color)
-        return Color(nsColor: native.blended(withFraction: 0.15, of: .white) ?? native)
-    }
+    let title: String
+    let id: String
+    var shortcutHint: String? = nil
+    let action: () -> Void
+
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 22, height: 22)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(LinearGradient(colors: [highlight, color], startPoint: .top, endPoint: .bottom)))
-            .accessibilityHidden(true)
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
+        }
+        .buttonStyle(PanelButtonStyle())
+        .help(shortcutHint.map { title + "  " + $0 } ?? title)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(id)
     }
 }
 
-/// The control shares the title line; descriptive text gets the full content width.
+// MARK: - KeyPin and source artwork
+
+/// Echo the raised middle key of the app icon. The symbol and text carry
+/// the state even with color differentiation or increased contrast enabled.
+struct PinKey: View {
+    var symbol = "pin.fill"
+    var active = true
+    var size: CGFloat = 38
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let dark = scheme == .dark
+        let lip = active ? Color(red: 0.75, green: 0.47, blue: 0.13) : Color(white: dark ? 0.23 : 0.71)
+        let top = active ? Color(red: 1, green: 0.88, blue: 0.59) : Color(white: dark ? 0.43 : 1)
+        let bottom = active ? Color(red: 0.99, green: 0.73, blue: 0.28) : Color(white: dark ? 0.31 : 0.89)
+        let ink = active ? Color(red: 0.30, green: 0.17, blue: 0.025) : Color.primary
+        let outline = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
+        ZStack {
+            outline.fill(lip)
+                .shadow(color: .black.opacity(0.1), radius: 2, y: 2)
+            outline.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
+                .overlay(outline.strokeBorder(.white.opacity(active ? 0.55 : 0.18), lineWidth: 1))
+                .overlay {
+                    Image(systemName: symbol)
+                        .font(.system(size: size * 0.43, weight: .semibold))
+                        .foregroundStyle(ink)
+                }
+                .padding(.horizontal, 1)
+                .padding(.bottom, size * 0.09)
+            outline.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.62 : 0.14), lineWidth: 1)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Native input-method artwork keeps its colors and aspect ratio. When macOS
+/// supplies no icon, a key bearing the source's initial distinguishes the rows.
+struct SourceArtwork: View {
+    let image: NSImage
+    let name: String
+    var size: CGFloat = 24
+
+    var body: some View {
+        Group {
+            if image === MenuBarIcon.image, let initial = name.first(where: { $0.isLetter || $0.isNumber }) {
+                Text(String(initial).uppercased())
+                    .font(.system(size: size * 0.51, weight: .semibold, design: .rounded))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(width: size * 0.90, height: size * 0.84)
+                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.primary.opacity(0.045)))
+                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .strokeBorder(Color.secondary.opacity(0.65), lineWidth: 1))
+            } else {
+                Image(nsImage: image)
+                    .renderingMode(image.isTemplate ? .template : .original)
+                    .resizable().scaledToFit()
+                    .frame(width: size * 22 / 24, height: size * 18 / 24)
+            }
+        }
+        .foregroundStyle(.primary)
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Grouped preferences
+
+struct SettingsGroup<Content: View>: View {
+    var title: String? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if let title {
+                Text(title)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 5)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            VStack(spacing: 0) { content }
+                .padding(4)
+                .groupSurface()
+        }
+    }
+}
+
 struct SettingRow<Trailing: View>: View {
     let symbol: String
-    let color: Color
     let title: String
     var caption: String? = nil
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            SettingIcon(symbol: symbol, color: color)
+            Image(systemName: symbol)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.secondary)
+                .frame(width: 20, height: 22)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
-                    Text(title).font(.system(size: 12.5, weight: .medium))
+                    Text(title)
+                        .font(.body)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     trailing.fixedSize()
                 }
                 .frame(minHeight: 22)
                 if let caption {
-                    Text(caption).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(caption)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
-        .padding(10)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .contentShape(Rectangle())
     }
 }
 
-/// Divider inset to line up with row text rather than the icon.
 struct InsetDivider: View {
-    var leading: CGFloat = 42
-    var body: some View { Divider().padding(.leading, leading).padding(.trailing, 10) }
+    var body: some View { Divider().padding(.leading, 39).padding(.trailing, 9) }
 }
 
-/// Inline message with a severity color, an optional action and room for multi-line errors.
-struct Banner: View {
-    let text: String
-    let symbol: String
-    let tint: Color
+/// Surface individual failures with their own retry action. A verbose system
+/// error can be expanded and copied without taking over the whole picker.
+struct NoticeView: View {
+    let notice: PanelNotice
+    @Binding var expanded: Set<PanelNotice.Kind>
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
+    var revealFile: (() -> Void)? = nil
+
+    private var long: Bool { notice.message.count > 100 || notice.message.contains("\n") }
+    private var isExpanded: Bool { expanded.contains(notice.id) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: symbol)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(tint)
-                .frame(width: 16)
-                .padding(.top, 1)
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(text).font(.system(size: 11.5))
+                // Keep retry and collapse visible even for a multi-screen error.
+                if isExpanded { actions }
+                Text(notice.message)
+                    .font(.system(size: 12))
+                    .lineLimit(long && !isExpanded ? 2 : nil)
                     .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                if !isExpanded { actions }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(11)
+        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.orange.opacity(0.11)))
+        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.orange.opacity(0.25)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("notice-\(notice.id)")
+    }
+
+    @ViewBuilder private var actions: some View {
+        if long || action != nil || revealFile != nil {
+            HStack(spacing: 14) {
                 if let actionTitle, let action {
                     Button(actionTitle, action: action)
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(tint)
+                        .accessibilityIdentifier("notice-action-\(notice.id)")
+                }
+                if let revealFile {
+                    Button(L10n.text("ui.show-in-finder"), action: revealFile)
+                        .accessibilityIdentifier("configuration-reveal")
+                }
+                if long {
+                    Button(L10n.text(isExpanded ? "ui.less" : "ui.details")) {
+                        if isExpanded { expanded.remove(notice.id) }
+                        else { expanded.insert(notice.id) }
+                    }
+                    .accessibilityIdentifier("notice-details-\(notice.id)")
                 }
             }
-            Spacer(minLength: 0)
+            .buttonStyle(.link)
+            .font(.system(size: 12, weight: .medium))
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(tint.opacity(0.11)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(tint.opacity(0.18)))
-    }
-}
-
-/// A rounded search field sized for the compact panel.
-struct SearchField: View {
-    @Binding var text: String
-    var identifier: String
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField(L10n.text("ui.search"), text: $text)
-                .textFieldStyle(.plain)
-                .accessibilityIdentifier(identifier)
-            if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.text("ui.clear"))
-                    .accessibilityIdentifier(identifier + "-clear")
-            }
-        }
-        .font(.system(size: 12))
-        .padding(.horizontal, 9)
-        .frame(height: 28)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.06)))
-    }
-}
-
-// MARK: - Source list
-
-struct FollowSystemChoice {
-    let selected: Bool
-    let action: () -> Void
-}
-
-/// Shared by the main panel and onboarding. Height depends only on the total count,
-/// so typing in the search field never resizes the popover.
-struct SourceList: View {
-    let sources: [InputChoice]
-    let totalCount: Int
-    let selectedID: String?
-    let currentID: String
-    var followSystem: FollowSystemChoice? = nil
-    var sourceIcon: (String) -> NSImage = { _ in MenuBarIcon.image }
-    let onSelect: (String) -> Void
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    private var scrolls: Bool { totalCount > PanelMetrics.visibleRows }
-    private var scrollHeight: CGFloat {
-        let rows = CGFloat(PanelMetrics.visibleRows) + 0.5
-        return rows * PanelMetrics.rowHeight + rows.rounded(.down) * PanelMetrics.rowSpacing
-    }
-
-    var body: some View {
-        VStack(spacing: 2) {
-            if let followSystem {
-                FollowSystemRow(selected: followSystem.selected, action: followSystem.action)
-                Divider().padding(.horizontal, 7).padding(.vertical, 2)
-            }
-            Group {
-                if sources.isEmpty {
-                    SourceEmptyState(isCatalogEmpty: totalCount == 0)
-                        .frame(height: scrolls ? scrollHeight : nil)
-                } else if scrolls {
-                    ScrollView { rows }
-                        .scrollIndicators(.automatic)
-                        .frame(height: scrollHeight)
-                } else {
-                    rows
-                }
-            }
-        }
-        .padding(4)
-        .modifier(SourceListSurface(usesGlass: followSystem != nil))
-    }
-
-    private var rows: some View {
-        LazyVStack(spacing: PanelMetrics.rowSpacing) {
-            ForEach(sources) { source in
-                SourceRow(source: source, icon: sourceIcon(source.id), selected: source.id == selectedID, current: source.id == currentID,
-                          increasedContrast: contrast == .increased) { onSelect(source.id) }
-            }
-        }
-        .frame(maxHeight: .infinity, alignment: .top)
-    }
-}
-
-struct FollowSystemRow: View {
-    let selected: Bool
-    let action: () -> Void
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: "arrow.triangle.branch")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(L10n.text("ui.follow-system"))
-                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                    Text(L10n.text("ui.follow-system-caption"))
-                        .font(.system(size: 10)).foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 4)
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color.accentColor)
-                    .opacity(selected ? 1 : 0).frame(width: 14)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 7)
-            .frame(maxWidth: .infinity, minHeight: PanelMetrics.rowHeight, alignment: .leading)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.accentColor.opacity(contrast == .increased ? 0.22 : 0.12))
-                }
-            }
-        }
-        .buttonStyle(RowButtonStyle())
-        .accessibilityLabel(L10n.text("ui.follow-system"))
-        .accessibilityValue(L10n.text("ui.follow-system-caption"))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("follow-system")
-    }
-}
-
-struct SourceEmptyState: View {
-    let isCatalogEmpty: Bool
-    var body: some View {
-        VStack(spacing: 6) {
-            Image(systemName: isCatalogEmpty ? "keyboard.badge.ellipsis" : "magnifyingglass")
-                .font(.system(size: 20, weight: .light)).foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
-            Text(L10n.text(isCatalogEmpty ? "panel.empty" : "ui.no-results"))
-                .font(.system(size: 12, weight: .medium))
-            Text(L10n.text(isCatalogEmpty ? "ui.add-source" : "ui.try-search"))
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 16).padding(.horizontal, 12)
-    }
-}
-
-struct SourceRow: View {
-    let source: InputChoice
-    let icon: NSImage
-    let selected: Bool
-    let current: Bool
-    let increasedContrast: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                SourceArtwork(image: icon)
-                Text(source.name)
-                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 4)
-                if current { CurrentTag() }
-                Image(systemName: "checkmark")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Color.accentColor)
-                    .opacity(selected ? 1 : 0)
-                    .frame(width: 14)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, 7)
-            .frame(maxWidth: .infinity, minHeight: PanelMetrics.rowHeight, maxHeight: PanelMetrics.rowHeight, alignment: .leading)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Color.accentColor.opacity(increasedContrast ? 0.22 : 0.12))
-                }
-            }
-        }
-        .buttonStyle(RowButtonStyle())
-        .help(source.name)
-        .accessibilityLabel(source.name)
-        .accessibilityValue([selected ? L10n.text("ui.target") : nil, current ? L10n.text("ui.current-badge") : nil]
-            .compactMap { $0 }.joined(separator: ", "))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("source-" + source.id)
-    }
-}
-
-/// Marks the input source the system is using right now.
-struct CurrentTag: View {
-    var body: some View {
-        HStack(spacing: 4) {
-            Circle().fill(Color.green).frame(width: 5, height: 5)
-            Text(L10n.text("ui.current-badge"))
-        }
-        .font(.system(size: 10, weight: .medium))
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 2.5)
-        .background(Capsule().fill(Color.primary.opacity(0.06)))
-        .accessibilityHidden(true)
     }
 }
 

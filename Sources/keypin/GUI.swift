@@ -33,8 +33,19 @@ final class AppController: NSObject, NSApplicationDelegate {
     var previewLegacyAppearance = false
     var previewPopover = false
     var previewHeight: CGFloat?
+    var previewQuery = ""
+    var previewExpanded = false
+    var previewInBackground = false
 
     private var maximumPanelHeight: CGFloat { previewHeight ?? 580 }
+    private var initialPage: PanelPage { previewAbout ? .about : (previewSettings ? .settings : .main) }
+
+    #if DEBUG
+    var previewContentView: NSView? {
+        guard model.isPreview else { return nil }
+        return previewPopover ? popover.contentViewController?.view : panelWindow?.contentView
+    }
+    #endif
 
     func applicationWillTerminate(_ notification: Notification) {
         guard !model.isPreview else { return }
@@ -54,8 +65,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             do { try Agent.migrateLoginItemAttribution(executable: executable) }
             catch { NSLog("Unable to update KeyPin login item attribution: %@", String(describing: error)) }
         }
-        configurePopover()
-        configureStatusItem()
+        // Batch window checks don't need to insert an item into the user's menu bar.
+        if !previewInBackground || previewPopover { configureStatusItem() }
         model.start()
         let openWindowOnLaunch = model.isPreview ? true : LaunchPresentation.recordLaunch(
             mode: launchMode, requiresAttention: model.showsOnboarding || model.configError,
@@ -106,7 +117,10 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func configurePopover() {
-        let host = NSHostingController(rootView: Panel(model: model, updates: updates, inWindow: false, maximumHeight: maximumPanelHeight)
+        let host = NSHostingController(rootView: Panel(model: model, updates: updates, page: initialPage,
+                                                        maximumHeight: maximumPanelHeight, initialQuery: previewQuery,
+                                                        initiallyExpanded: previewExpanded,
+                                                        dismiss: { [weak self] in self?.popover.performClose(nil) })
             .environment(\.previewReduceTransparency, previewReduced)
             .environment(\.previewLegacyAppearance, previewLegacyAppearance))
         // The panel measures itself; the popover follows its ideal height as pages change.
@@ -191,8 +205,13 @@ final class AppController: NSObject, NSApplicationDelegate {
         statusItem?.button?.title = ""
         statusItem?.button?.appearsDisabled = model.runtimeState == .paused
         let status = L10n.format("app.tooltip", L10n.text(model.statusKey), model.menuSourceName)
+        let target = model.pinnedName.flatMap { name -> String? in
+            if !model.enabled { return L10n.format("ui.resume-source", name) }
+            return model.pinnedID == model.currentID ? nil : L10n.format("ui.pin-name", name)
+        }
+        let shortcut = model.canQuickToggle ? L10n.text(model.enabled ? "ui.quick-pause" : "ui.quick-resume") : nil
         let updateNotice = updates.pendingUpdateVersion.map { L10n.format("about.update.reminder", $0) }
-        statusItem?.button?.toolTip = [status, updateNotice].compactMap { $0 }.joined(separator: "\n")
+        statusItem?.button?.toolTip = [status, target, shortcut, updateNotice].compactMap { $0 }.joined(separator: "\n")
         statusItem?.button?.setAccessibilityLabel(L10n.text("app.name"))
         statusItem?.button?.setAccessibilityValue(statusItem?.button?.toolTip)
     }
@@ -203,23 +222,29 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     @objc private func togglePopover() {
         guard let button = statusItem?.button else { return }
+        if let event = NSApp.currentEvent, event.type == .leftMouseUp,
+           event.modifierFlags.intersection([.option, .command, .shift, .control]) == .option,
+           model.toggleSavedChoice() { return }
         if popover.isShown {
             popover.performClose(nil)
             return
         }
         model.refreshSourceArtwork()
-        model.refreshLogin()
+        if model.showsOnboarding { model.refreshLogin() }
+        // A new menu-bar visit always starts at the picker, with no stale
+        // search or settings page. The shared setup draft survives dismissal.
+        configurePopover()
         // 附属应用的弹出层如果不成为关键窗口，开关会画成灰色，看起来像关着。
-        activateApplication()
+        if !previewInBackground { activateApplication() }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        popover.contentViewController?.view.window?.makeKey()
+        if !previewInBackground { popover.contentViewController?.view.window?.makeKey() }
     }
 
     func showWindow() {
         if panelWindow == nil {
-            let page: PanelPage = previewAbout ? .about : (previewSettings ? .settings : .main)
-            let host = NSHostingController(rootView: Panel(model: model, updates: updates, inWindow: !previewCompact, page: page,
-                                                          maximumHeight: maximumPanelHeight)
+            let host = NSHostingController(rootView: Panel(model: model, updates: updates, inWindow: !previewCompact, page: initialPage,
+                                                          maximumHeight: maximumPanelHeight, initialQuery: previewQuery,
+                                                          initiallyExpanded: previewExpanded)
                 .environment(\.previewReduceTransparency, previewReduced)
                 .environment(\.previewLegacyAppearance, previewLegacyAppearance))
             // The shared header already reserves space for window controls. Don't add a second title-bar inset.
@@ -242,6 +267,11 @@ final class AppController: NSObject, NSApplicationDelegate {
         }
         model.refreshSourceArtwork()
         model.refreshLogin()
+        if previewInBackground {
+            // Batch snapshot/CI runs should leave the user's active window alone.
+            panelWindow?.orderBack(nil)
+            return
+        }
         activateApplication()
         panelWindow?.makeKeyAndOrderFront(nil)
     }
