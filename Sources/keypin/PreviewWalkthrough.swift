@@ -36,6 +36,19 @@ struct PreviewWalkthrough {
         return !local.isEmpty && view.bounds.insetBy(dx: -1, dy: -1).contains(local)
     }
 
+    /// Lazy lists can expose rows that are clipped by the viewport but
+    /// still inside the panel. Check the scroll area, including both edges.
+    private func visibleSource(_ id: String) -> Bool {
+        guard let view = controller.previewContentView, fullyVisible("source-" + id) else { return false }
+        let items = PreviewAccessibility.descendants(of: view)
+        guard let row = items.first(where: { $0.accessibilityIdentifier?() == "source-" + id }),
+              let scroll = items.first(where: {
+                  let node: AnyObject = $0
+                  return node.accessibilityRole?() == .scrollArea
+              }) else { return false }
+        return scroll.accessibilityFrame().insetBy(dx: -1, dy: -1).contains(row.accessibilityFrame())
+    }
+
     private func press(_ id: String) async throws {
         try await expect("Missing or disabled \(id)") { control(id)?.isAccessibilityEnabled?() == true }
         guard control(id)?.accessibilityPerformPress?() == true else { throw Failure("Could not press \(id)") }
@@ -43,20 +56,35 @@ struct PreviewWalkthrough {
         await Task.yield()
     }
 
-    /// Use the hosted AppKit field and its normal notification path. This
-    /// doesn't synthesize input events or require a foreground window.
-    private func search(_ query: String) async throws {
+    private var searchField: NSSearchField? {
         func field(in view: NSView) -> NSSearchField? {
             if let editor = view as? NSSearchField { return editor }
             return view.subviews.lazy.compactMap(field(in:)).first
         }
+        return controller.previewContentView.flatMap(field(in:))
+    }
+
+    /// Use the hosted AppKit field and its normal notification path. This
+    /// doesn't synthesize input events or require a foreground window.
+    private func search(_ query: String) async throws {
         try await expect("Missing search field") { control("source-search") != nil }
-        guard let view = controller.previewContentView, let editor = field(in: view) else {
+        guard let editor = searchField else {
             throw Failure("Could not find AppKit editor")
         }
         editor.stringValue = query
         NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: editor)
         print("Search \(query)")
+    }
+
+    /// Once a search field is editing, AppKit routes arrows and Return
+    /// through its field editor instead of the window key equivalents.
+    private func searchCommand(_ command: Selector) throws {
+        guard let field = searchField, let delegate = field.delegate,
+              let editor = field.window?.fieldEditor(true, for: field) as? NSTextView,
+              delegate.control?(field, textView: editor, doCommandBy: command) == true else {
+            throw Failure("Unhandled search command \(command)")
+        }
+        print("Editor \(command)")
     }
 
     /// Ask this window's responder chain to resolve its own key equivalents.
@@ -228,6 +256,28 @@ struct PreviewWalkthrough {
             try await press("source-demo.abc")
             try await expect("Choosing a match did not clear the filter") {
                 store.current.id == "demo.abc" && control("source-demo.squirrel") != nil
+            }
+        case "many-200":
+            try await search("extended 198")
+            try await expect("Search did not narrow the catalog to the last row") {
+                control("filter-count") != nil && control("source-demo.198") != nil
+            }
+            try await search("extended keyboard")
+            try await expect("Expanding the filter hid the first result") { visibleSource("demo.1") }
+            for (distance, row) in [(12, 13), (12, 25), (-8, 17)] {
+                let command = distance > 0 ? #selector(NSResponder.moveDown(_:)) : #selector(NSResponder.moveUp(_:))
+                for _ in 0..<abs(distance) {
+                    try searchCommand(command)
+                    try await Task.sleep(nanoseconds: 30_000_000)
+                }
+                try await expect("Keyboard navigation hid row \(row)") {
+                    store.current.id == "demo.squirrel" && visibleSource("demo.\(row)")
+                }
+            }
+            try searchCommand(#selector(NSResponder.insertNewline(_:)))
+            try await expect("Return did not keep the visible source after clearing the filter") {
+                store.current.id == "demo.17" && model.pinnedID == "demo.17"
+                    && searchField?.stringValue == "" && visibleSource("demo.17")
             }
         case "settings-logs":
             try await press("diagnostic-logs")

@@ -251,6 +251,12 @@ struct SourceList: View {
     private var fullHeight: CGFloat { height(of: totalCount) }
     private var listHeight: CGFloat { min(fullHeight, viewport) }
 
+    private struct ScrollTarget: Equatable {
+        let id: String
+        let results: [InputChoice]
+        let height: CGFloat
+    }
+
     var body: some View {
         Group {
             if totalCount == 0 {
@@ -293,16 +299,14 @@ struct SourceList: View {
             } else if height(of: sources.count) > viewport {
                 ScrollViewReader { proxy in
                     PanelScroll(height: listHeight, inGroup: true) { rows }
-                        // SwiftUI attaches a newly hosted lazy scroll view after
-                        // onAppear. Wait for layout before locating a distant pin.
-                        .task {
+                        // Allow the lazy stack to lay out new results first.
+                        // Rapid key repeats supersede unfinished scroll requests.
+                        .task(id: ScrollTarget(id: cursorID ?? selectedID ?? currentID,
+                                               results: sources, height: listHeight)) {
                             await Task.yield()
                             guard !Task.isCancelled else { return }
-                            reveal(using: proxy, initial: true)
+                            reveal(using: proxy)
                         }
-                        .onChange(of: cursorID) { _ in reveal(using: proxy) }
-                        .onChange(of: selectedID) { _ in reveal(using: proxy) }
-                        .onChange(of: sources) { _ in reveal(using: proxy) }
                 }
             } else {
                 rows.frame(height: listHeight, alignment: .top)
@@ -347,9 +351,9 @@ struct SourceList: View {
         }
     }
 
-    private func reveal(using proxy: ScrollViewProxy, initial: Bool = false) {
+    private func reveal(using proxy: ScrollViewProxy) {
         let id = cursorID ?? selectedID ?? currentID
-        if sources.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: initial ? .center : nil) }
+        if sources.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .center) }
         else if let first = sources.first { proxy.scrollTo(first.id, anchor: .top) }
     }
 

@@ -171,8 +171,12 @@ def audit(case, name, output, width, height):
             visible("source-demo.squirrel")
     if screen in ("many", "first-many", "many-200", "many-last", "long-error"):
         check("setup-search" if screen == "first-many" else "source-search", "AXTextField", "ui.search")
-    if screen == "many-last":
-        visible("source-demo.198")
+    if screen in ("many-200", "many-last"):
+        selected = "source-demo.198" if screen == "many-last" else "source-demo.squirrel"
+        x, y, w, h = visible(selected)
+        viewports = [node["bounds"] for node in nodes if node["role"] == "AXScrollArea" and node.get("bounds")]
+        assert any(left - 1 <= x and top - 1 <= y and left + width + 1 >= x + w and top + height + 1 >= y + h
+                   for left, top, width, height in viewports), f"{name}: {selected} clipped by list viewport"
     if screen == "empty":
         visible("source-refresh")
     if screen == "single":

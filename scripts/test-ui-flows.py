@@ -16,7 +16,7 @@ with (contents / "Info.plist").open("rb") as info:
     assert plistlib.load(info)["CFBundleIdentifier"] == "app.keypin.preview", "Build the isolated preview first"
 
 flows = ("active", "keys", "language", "lifecycle", "first-lifecycle", "first", "first-keys", "first-refresh",
-         "first-source-gone", "first-save-retry", "many", "settings",
+         "first-source-gone", "first-save-retry", "many", "many-200", "settings",
          "settings-logs", "about-update-ready", "retry-success", "long-error", "delayed-switch", "secure")
 languages = ("zh-Hans", "zh-Hant", "en", "ja", "ko")
 report = {}
@@ -24,7 +24,7 @@ for language, theme, popover, flow in product(languages, ("light", "dark"), (Fal
     args_for_panel = [flow, language, theme]
     if popover:
         args_for_panel.append("popover")
-    if flow in ("long-error", "first-save-retry", "many"):
+    if flow in ("long-error", "first-save-retry", "many", "many-200"):
         args_for_panel.append("short")
     if flow == "settings-logs":
         args_for_panel += ["short", "--expanded"]
@@ -34,7 +34,7 @@ for language, theme, popover, flow in product(languages, ("light", "dark"), (Fal
     assert result.returncode == 0 and f"PASS: preview controls {flow}" in result.stdout, \
         f"{name}: {result.stdout}\n{result.stderr}"
     report[name] = [line for line in result.stdout.splitlines()
-                    if line.startswith(("Pressed ", "Search ", "Shortcut ", "Reopened ", "Language "))]
+                    if line.startswith(("Pressed ", "Search ", "Editor ", "Shortcut ", "Reopened ", "Language "))]
     assert report[name], f"{name}: no control interactions"
     if len(report) % 16 == 0:
         print(f"Exercised {len(report)} UI flows", flush=True)
