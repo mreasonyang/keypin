@@ -8,8 +8,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     static let shared = AppController()
 
     private var statusItem: NSStatusItem?
-    private lazy var popover = NSPopover()
-    private var showingPopover = false
+    private var popover: NSPopover?
     private var panelWindow: NSWindow?
     private var lastWindowTopLeft: NSPoint?
     private var refreshScheduled = false
@@ -48,12 +47,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     #if DEBUG
     var previewContentView: NSView? {
         guard model.isPreview else { return nil }
-        return previewPopover ? popover.contentViewController?.view : panelWindow?.contentView
+        return previewPopover ? popover?.contentViewController?.view : panelWindow?.contentView
     }
+
+    var previewPresentation: NSPopover? { model.isPreview && previewPopover ? popover : nil }
 
     func closePreview() {
         guard model.isPreview, previewInBackground else { return }
-        if previewPopover { popover.performClose(nil) }
+        if previewPopover { popover?.performClose(nil) }
         else { panelWindow?.close() }
     }
 
@@ -141,13 +142,16 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         return true
     }
 
-    private func configurePopover() {
+    private func makePopover() -> NSPopover {
         preparePanelResources()
+        // Reusing the AppKit container across presentations retained observation
+        // records even after releasing the old hosting controller.
+        let popover = NSPopover()
         popover.delegate = self
         let host = NSHostingController(rootView: Panel(model: model, updates: updates, page: initialPage,
                                                         maximumHeight: maximumPanelHeight, initialQuery: previewQuery,
                                                         initiallyExpanded: previewExpanded,
-                                                        dismiss: { [weak self] in self?.popover.performClose(nil) })
+                                                        dismiss: { [weak popover] in popover?.performClose(nil) })
             .environment(\.previewReduceTransparency, previewReduced)
             .environment(\.previewIncreaseContrast, previewIncreasedContrast)
             .environment(\.previewLegacyAppearance, previewLegacyAppearance))
@@ -159,6 +163,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         // A status-item popover otherwise inherits the anchor's appearance,
         // which can differ from the isolated preview's requested light/dark mode.
         if model.isPreview { popover.appearance = NSApp.appearance }
+        return popover
     }
 
     private func configureStatusItem() {
@@ -265,7 +270,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if let event = NSApp.currentEvent, event.type == .leftMouseUp,
            event.modifierFlags.intersection([.option, .command, .shift, .control]) == .option,
            model.toggleSavedChoice() { return }
-        if popover.isShown {
+        if let popover, popover.isShown {
             popover.performClose(nil)
             return
         }
@@ -273,13 +278,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if model.showsOnboarding { model.refreshLogin() }
         // A new menu-bar visit always starts at the picker, with no stale
         // search or settings page. The shared setup draft survives dismissal.
-        configurePopover()
+        let presentation = makePopover()
+        popover = presentation
         // 附属应用的弹出层如果不成为关键窗口，开关会画成灰色，看起来像关着。
         if !previewInBackground { activateApplication() }
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        showingPopover = popover.isShown
-        if !showingPopover { popover.contentViewController = nil }
-        if !previewInBackground { popover.contentViewController?.view.window?.makeKey() }
+        presentation.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        guard presentation.isShown else { releasePopover(presentation); return }
+        if !previewInBackground { presentation.contentViewController?.view.window?.makeKey() }
     }
 
     func showWindow(refresh: Bool = true) {
@@ -335,13 +340,19 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         lastWindowTopLeft = NSPoint(x: window.frame.minX, y: window.frame.maxY)
         panelWindow = nil
         window.delegate = nil
-        if !showingPopover { model.discardRowArtwork() }
+        if popover == nil { model.discardRowArtwork() }
     }
 
     func popoverDidClose(_ notification: Notification) {
-        guard !popover.isShown else { return }
-        showingPopover = false
-        popover.contentViewController = nil
+        guard let closed = notification.object as? NSPopover else { return }
+        releasePopover(closed)
+    }
+
+    private func releasePopover(_ closed: NSPopover) {
+        guard closed === popover else { return }
+        popover = nil
+        closed.delegate = nil
+        closed.contentViewController = nil
         if panelWindow == nil { model.discardRowArtwork() }
     }
 

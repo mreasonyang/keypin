@@ -100,10 +100,15 @@ struct PreviewWalkthrough {
     }
 
     private func reopen() async throws {
-        let released = { [weak previous = controller.previewContentView] in previous == nil }
-        guard !released() else { throw Failure("No presentation to close") }
+        guard controller.previewContentView != nil,
+              !controller.previewPopover || controller.previewPresentation != nil else {
+            throw Failure("No presentation to close")
+        }
+        let released = { [weak view = controller.previewContentView, weak popover = controller.previewPresentation] in
+            view == nil && popover == nil
+        }
         controller.closePreview()
-        try await expect("Closed presentation retained its content") {
+        try await expect("Closed presentation retained its content or popover") {
             controller.previewContentView == nil && released()
         }
         controller.reopenPreview()
@@ -123,6 +128,13 @@ struct PreviewWalkthrough {
         }
         guard result == KERN_SUCCESS else { throw Failure("Could not read preview footprint") }
         print("Footprint \(cycle) \(info.phys_footprint)")
+        if CommandLine.arguments.contains("--heap-stats") {
+            // Aggregate counts only. Allocator statistics can perturb the
+            // footprint, so keep them out of ordinary preview measurements.
+            var heap = malloc_statistics_t()
+            malloc_zone_statistics(nil, &heap)
+            print("Heap \(cycle) \(heap.size_in_use) \(heap.blocks_in_use) \(heap.size_allocated) \(NSApp.windows.count)")
+        }
     }
 
     func run(_ state: String) async throws {
@@ -154,7 +166,7 @@ struct PreviewWalkthrough {
         case "lifecycle":
             let option = CommandLine.arguments.first { $0.hasPrefix("--cycles=") }
             guard let cycles = Int(option.map { String($0.dropFirst("--cycles=".count)) } ?? "3"),
-                  (1...500).contains(cycles) else { throw Failure("Expected 1 to 500 cycles") }
+                  (1...5000).contains(cycles) else { throw Failure("Expected 1 to 5000 cycles") }
             for cycle in 1...cycles {
                 try await press("toggle-search")
                 try await search("ABC")
