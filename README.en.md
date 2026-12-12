@@ -6,7 +6,7 @@
 
 KeyPin is a lightweight macOS menu bar utility that helps keep your preferred input source active across apps. When switching between applications—such as moving between code editors, terminals, browsers, and chats—KeyPin detects input source changes and attempts to switch back to your designated target, reducing accidental language switches.
 
-> **Requirements**: macOS 13 or later on Apple silicon or Intel Mac. The Universal download includes both architectures. Liquid Glass on macOS 26+, with native materials and buttons on earlier systems. Supports Simplified Chinese, Traditional Chinese, English, Japanese, and Korean.
+> **Requires macOS 13 or later.** The Universal download runs on Apple silicon and Intel Macs. The interface is available in Simplified Chinese, Traditional Chinese, English, Japanese, and Korean.
 
 [Website](https://keypin.kyun.si) · [Releases and Downloads](https://github.com/mreasonyang/keypin/releases) · [Report an Issue](https://github.com/mreasonyang/keypin/issues)
 
@@ -23,7 +23,7 @@ KeyPin is a lightweight macOS menu bar utility that helps keep your preferred in
 | **Switch sources freely** | Turn off “Pin input source” | Leaves your current source unchanged and remembers your choice |
 | **Resume pinning** | Turn the switch back on | Returns to the saved source. If you’ve never picked one, the panel shows which current source it will pin |
 | **Quickly pause or resume** | Option-click the menu bar icon or press ⇧⌘P in the main panel | Option-click requires completed setup and an available saved source |
-| **Search input sources** | Press ⌘F and enter a name or source ID | Move with ↑ ↓, confirm with Return and clear the search with Esc |
+| **Search input sources** | Click the magnifying glass or press ⌘F and enter a name or source ID. Search is always visible for more than six sources | Move with ↑ ↓, confirm with Return and clear the search with Esc |
 | **Start automatically on login** | Turn on “Launch at login” in Settings | Automatically launches when you log in to your Mac session and stays in the menu bar |
 | **Change interface language** | Select your language in Settings | Supports 5 built-in languages |
 | **Quit application** | Click “Quit KeyPin” at the bottom of the main panel or press ⌘Q | Closing the main window leaves KeyPin running in the menu bar |

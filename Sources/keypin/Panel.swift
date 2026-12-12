@@ -32,8 +32,6 @@ struct Panel: View {
     // expanding a section makes the panel start or stop scrolling.
     @State private var expandedNotices: Set<PanelNotice.Kind> = []
     @State private var showsHelp = false
-    @Environment(\.accessibilityReduceTransparency) private var systemReduced
-    @Environment(\.previewReduceTransparency) private var previewReduced
 
     init(model: AppModel, updates: UpdateViewModel? = nil, inWindow: Bool = false,
          page: PanelPage = .main, maximumHeight: CGFloat = 580, initialQuery: String = "", initiallyExpanded: Bool = false,
@@ -55,7 +53,7 @@ struct Panel: View {
     private var width: CGFloat { inWindow ? PanelMetrics.windowWidth : PanelMetrics.popoverWidth }
     private var heightLimit: CGFloat { min(maximumHeight, screenHeight ?? maximumHeight) }
     private var showsMain: Bool { !model.showsOnboarding && page == .main }
-    private var modeHeight: CGFloat { showsMain ? 56 : 0 }
+    private var modeHeight: CGFloat { showsMain ? 60 : 0 }
     private var footerHeight: CGFloat {
         if model.showsOnboarding { return PanelMetrics.setupFooterHeight }
         return showsMain ? PanelMetrics.footerHeight : 0
@@ -64,7 +62,7 @@ struct Panel: View {
     private var pickerHeight: CGFloat {
         // Leave room for search and padding. Shrink the list first, so a
         // short display does not normally need two nested scrolling regions.
-        min(PanelMetrics.viewport, max(100, available - 52 - noticeHeight))
+        min(PanelMetrics.viewport, max(100, available - 56 - noticeHeight))
     }
     private var scrollIdentity: String { "\(page)-\(model.showsOnboarding)-\(model.setupStep)" }
 
@@ -74,13 +72,12 @@ struct Panel: View {
             if showsMain {
                 KeepingControl(model: model)
                     .frame(height: modeHeight)
-                    .padding(.horizontal, PanelMetrics.padding + 5)
+                    .padding(.horizontal, PanelMetrics.padding)
             }
             ViewThatFits(in: .vertical) {
                 content.fixedSize(horizontal: false, vertical: true)
-                ScrollView { content }
+                PanelScroll(height: available) { content }
                     .scrollIndicators(.visible)
-                    .frame(height: available)
                     .accessibilityIdentifier("panel-overflow")
                     .id(scrollIdentity)
             }
@@ -101,13 +98,7 @@ struct Panel: View {
         .frame(width: width)
         .frame(maxHeight: heightLimit)
         .fixedSize(horizontal: false, vertical: true)
-        .background {
-            if systemReduced || previewReduced {
-                Color(nsColor: .windowBackgroundColor)
-            } else if inWindow {
-                WindowMaterial()
-            }
-        }
+        .background { PanelBackground(inWindow: inWindow) }
         .ignoresSafeArea(.container, edges: .top)
         .background { shortcuts }
         .background {
@@ -166,13 +157,15 @@ struct Panel: View {
 
     private var titleBar: some View {
         ZStack {
-            Text(title).font(.system(size: 13, weight: .semibold))
+            Text(title).font(.system(size: 14, weight: .semibold, design: .rounded))
                 .lineLimit(1).accessibilityAddTraits(.isHeader)
             HStack(spacing: 4) {
                 // Leave room for the traffic lights and macOS screen-sharing indicator.
                 if inWindow { Color.clear.frame(width: 68, height: 1) }
-                if !model.showsOnboarding, page != .main {
-                    ToolbarButton(symbol: "chevron.left", title: L10n.text("ui.back"), id: "back", action: goBack)
+                if model.showsOnboarding ? model.setupStep == 1 : page != .main {
+                    ToolbarButton(symbol: "chevron.left", title: L10n.text("ui.back"),
+                                  id: model.showsOnboarding ? "setup-back" : "back", shortcutHint: "⌘←",
+                                  action: escape)
                         .keyboardShortcut(.leftArrow, modifiers: .command)
                 }
                 Spacer(minLength: 0)
@@ -182,6 +175,14 @@ struct Panel: View {
                         .disabled(model.loginBusy)
                         .accessibilityIdentifier("setup-skip")
                 } else if showsMain {
+                    if (1...PanelMetrics.visibleRows).contains(model.sources.count) {
+                        let searching = search.showsField(sourceCount: model.sources.count)
+                        ToolbarButton(symbol: searching ? "xmark" : "magnifyingglass",
+                                      title: L10n.text(searching ? "ui.close-search" : "ui.search"),
+                                      id: "toggle-search", shortcutHint: searching ? nil : "⌘F") {
+                            if searching { search = SourceSearch() } else { search.focus() }
+                        }
+                    }
                     if let version = updates.pendingUpdateVersion {
                         ToolbarButton(symbol: "arrow.down.circle.fill", title: L10n.format("about.update.available", version),
                                       id: "review-available-update", action: updates.check)
@@ -213,11 +214,6 @@ struct Panel: View {
                             }
                     }
                     SourcePicker(model: model, search: $search, viewport: pickerHeight, escape: escape)
-                    if model.sources.isEmpty {
-                        Button(L10n.text("setup.refresh"), action: model.refreshSourceArtwork)
-                            .frame(maxWidth: .infinity)
-                            .accessibilityIdentifier("source-refresh")
-                    }
                 case .settings:
                     notices
                     PreferencesView(model: model, updates: updates, showsHelp: $showsHelp) { page = .about }
@@ -227,7 +223,7 @@ struct Panel: View {
             }
         }
         .padding(.horizontal, PanelMetrics.padding)
-        .padding(.top, showsMain ? 4 : 8)
+        .padding(.top, 8)
         .padding(.bottom, showsMain || model.showsOnboarding ? 0 : PanelMetrics.padding)
         .frame(width: width, alignment: .topLeading)
     }
@@ -272,7 +268,7 @@ struct Panel: View {
             Button { NSApp.terminate(nil) } label: {
                 HStack(spacing: 7) {
                     Text(L10n.text("panel.quit"))
-                    Text("⌘Q").font(.system(size: 11)).accessibilityHidden(true)
+                    ShortcutKey(text: "⌘Q").accessibilityHidden(true)
                 }
             }
             .accessibilityIdentifier("quit")
@@ -316,29 +312,35 @@ struct KeepingControl: View {
     var body: some View {
         let state = model.runtimeState
         let hint = L10n.text(model.enabled ? "ui.pause" : "ui.resume")
-        HStack(spacing: 12) {
-            PinKey(symbol: state == .paused ? "pin.slash" : state.symbol, active: state == .keeping)
+        HStack(spacing: 10) {
+            PinKey(state: state)
             VStack(alignment: .leading, spacing: 3) {
                 Text(L10n.text("ui.keep")).font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
                     .accessibilityHidden(true) // The adjacent switch already announces this title.
-                // Two lines fit in the fixed 56 pt header, including in the
-                // narrower menu-bar popover. Keep the list stationary on pause.
-                Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+                // Keep two lines available in the narrow popover without
+                // moving the list as the state changes.
+                Text(detail).font(.system(size: 12)).foregroundStyle(PanelInk.onDeck)
                     .lineLimit(2)
                     .truncationMode(.middle)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("pin-status")
             }
+            .foregroundStyle(.white)
             .frame(maxWidth: .infinity, alignment: .leading)
             .help(detail)
             Toggle(L10n.text("ui.keep"), isOn: Binding(get: { model.enabled }, set: model.setKeeping))
                 .toggleStyle(.switch).labelsHidden()
+                .tint(PanelInk.gold)
+                .environment(\.colorScheme, .dark)
                 .disabled(!model.canToggleKeeping)
                 .help(model.canToggleKeeping ? hint + "  ⇧⌘P" : detail)
                 .accessibilityLabel(L10n.text("ui.keep"))
                 .accessibilityHint(model.canToggleKeeping ? hint : detail)
                 .accessibilityIdentifier("keeping-enabled")
         }
+        .padding(.horizontal, 11)
+        .frame(maxHeight: .infinity)
+        .background { KeyboardDeck() }
     }
 }

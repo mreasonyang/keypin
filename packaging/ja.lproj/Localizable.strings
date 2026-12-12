@@ -2,7 +2,7 @@
 "ui.diagnostic-logs" = "診断ログを開く…";
 "panel.diagnostic-metadata" = "アプリ識別情報を記録";
 "warn.diagnostic-cleanup" = "アプリ識別情報の記録はオフになりましたが、一部の既存ログから削除できませんでした。共有前にログフォルダを確認してください。";
-"panel.diagnostic-metadata-help" = "初期設定はオフ。オンにすると安全な入力中のアプリ ID と PID を記録し、オフにすると既存ログからも削除します。";
+"panel.diagnostic-metadata-help" = "初期設定はオフ。セキュア入力中のみアプリ ID と PID を記録し、オフにするとログから削除します。";
 "ui.diagnostic-logs-help" = "この Mac に最大 1.5 MiB、7 日間保存。アプリ識別情報は初期設定でオフ。入力内容は記録しません。";
 "warn.diagnostic-logs" = "診断ログフォルダを開けませんでした。Library/Logs/KeyPin への書き込み権限を確認してください。";
 "app.tooltip" = "%@: %@";
@@ -62,14 +62,18 @@
 "ui.back" = "戻る";
 "ui.preferences" = "設定";
 "ui.search" = "入力ソースを検索";
+"ui.close-search" = "検索を閉じる";
 "ui.clear" = "検索をクリア";
-"ui.no-results" = "一致する入力ソースがありません";
-"ui.add-source" = "macOS のキーボード設定で入力ソースを追加できます。";
+"ui.matches" = "%d 件を表示（全 %d 件）";
+"ui.no-results" = "入力ソースが見つかりません";
+"ui.add-source" = "キーボード設定で入力ソースを追加できます。";
 "ui.keyboard-settings" = "キーボード設定…";
 "ui.retry" = "再試行";
 "ui.show-in-finder" = "Finder に表示";
-"ui.how-title" = "一時停止と再開の方法";
-"ui.how-body" = "固定をオフにすると自由に切り替えられ、オンにすると前の選択に戻ります。メイン画面で ⇧⌘P を押すか、⌥ を押しながらメニューバーのアイコンをクリックしても切り替えられます。セキュア入力中は切り替えを待ちます。";
+"ui.how-title" = "ショートカットとヒント";
+"ui.how-body" = "固定後はメニューバーのアイコンを ⌥ クリックして一時停止・再開できます。再開すると前の選択に戻ります。セキュア入力中は待機します。";
+"ui.shortcut-toggle" = "メイン画面で一時停止・再開";
+"ui.shortcut-select" = "移動して選択";
 "ui.target" = "選択した入力ソース";
 "ui.current-badge" = "現在";
 "state.setup" = "未設定";
@@ -90,7 +94,7 @@
 
 "setup.progress" = "ステップ %d / 2";
 "setup.choose-title" = "入力ソースを選ぶ";
-"setup.choose-body" = "アプリを切り替えると、選んだ入力ソースに自動で戻ります。";
+"setup.choose-body" = "アプリを切り替えると、選んだ入力ソースに戻ります。";
 "setup.keep" = "今すぐ固定する";
 "setup.keep-caption" = "今すぐ切り替えて、別のアプリでも使い続けます。";
 "setup.menu-body" = "ウインドウを閉じても、メニューバーの入力ソースアイコンから固定を一時停止したり、入力ソースを変更したりできます。";
@@ -124,11 +128,11 @@
 "cli.err.runtime" = "アプリの実行状態を確認できません。";
 
 "ui.keep" = "入力ソースを固定";
-"ui.keep-caption" = "アプリを切り替えても選択を維持します";
+"ui.keep-caption" = "アプリを切り替えても自動で復元";
 "ui.pause" = "入力ソースを変えずに固定を一時停止";
 "ui.resume" = "入力ソースの固定を再開";
 "ui.resume-source" = "一時停止中 · 固定先 %@";
-"ui.pin-current" = "オンにすると %@ に固定";
+"ui.pin-current" = "オンで %@ に固定";
 "ui.pin-name" = "固定先は %@ です";
 "ui.quick-pause" = "⌥ キーを押しながらクリックで一時停止";
 "ui.quick-resume" = "⌥ キーを押しながらクリックで再開";
@@ -143,10 +147,10 @@
 "ui.follow-system" = "システムに従う";
 "about.review" = "更新を確認";
 "about.automatic-checks" = "アップデートを自動で確認";
-"about.automatic-downloads" = "アップデートを自動でダウンロード・インストール";
+"about.automatic-downloads" = "自動ダウンロードとインストール";
 "about.automatic-off" = "自動チェックをオンにすると、自動ダウンロードとインストールを有効にできます。";
 "about.automatic-help" = "自動更新は KeyPin の終了時にインストールされます。更新を確認すると、すぐにインストールして再起動できます。";
-"about.update.idle" = "GitHub から署名付きリリースを確認し、ダウンロード・インストールします。";
+"about.update.idle" = "GitHub から署名付きの更新を取得します。";
 "about.update.unconfigured" = "このビルドではアプリ内更新を利用できません。新しいバージョンを手動でインストールしてください。";
 "about.update.available" = "バージョン %@ が利用できます。";
 "about.update.reminder" = "バージョン %@ が利用できます。「設定 → KeyPin について」で確認できます。";

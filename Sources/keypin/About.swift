@@ -6,24 +6,25 @@ struct AboutView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            HStack(spacing: 14) {
+            VStack(spacing: 5) {
                 Image(nsImage: NSApplication.shared.applicationIconImage)
                     .resizable().interpolation(.high)
-                    .frame(width: 56, height: 56)
+                    .frame(width: 74, height: 74)
                     .shadow(color: .black.opacity(0.12), radius: 3, y: 2)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.text("app.name")).font(.title2.weight(.bold))
-                    Text(versionLabel).font(.callout).textSelection(.enabled)
-                        .accessibilityIdentifier("about-version")
-                    Text(L10n.format("about.requirements", model.info.minimumSystemVersion, AppBuildInfo.architecture))
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                }
+                Text(L10n.text("app.name"))
+                    .font(.system(size: 21, weight: .bold, design: .rounded))
+                Text(versionLabel).monospacedDigit().secondaryLabel().textSelection(.enabled)
+                    .accessibilityIdentifier("about-version")
+                Text(L10n.format("about.requirements", model.info.minimumSystemVersion, AppBuildInfo.architecture))
+                    .secondaryLabel()
             }
-            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
+            .padding(.bottom, 3)
 
             SettingsGroup {
-                SettingRow(symbol: model.state == .failed ? "exclamationmark.triangle" : "arrow.down.circle",
+                SettingRow(icon: model.state == .failed ? .warning : .update,
                            title: L10n.text("about.updates"), caption: status) {
                     if model.state == .ready {
                         Button(L10n.text(model.pendingUpdateVersion == nil ? "about.check" : "about.review"),
@@ -37,14 +38,14 @@ struct AboutView: View {
                 .accessibilityIdentifier("update-result")
                 if model.state == .ready {
                     InsetDivider()
-                    SettingRow(symbol: "arrow.clockwise", title: L10n.text("about.automatic-checks")) {
+                    SettingRow(icon: .check, title: L10n.text("about.automatic-checks")) {
                         Toggle(L10n.text("about.automatic-checks"), isOn: Binding(
                             get: { model.automaticallyChecksForUpdates }, set: model.setAutomaticallyChecksForUpdates))
                             .panelSwitch()
                             .accessibilityIdentifier("automatic-update-checks")
                     }
                     InsetDivider()
-                    SettingRow(symbol: "square.and.arrow.down", title: L10n.text("about.automatic-downloads")) {
+                    SettingRow(icon: .download, title: L10n.text("about.automatic-downloads")) {
                         Toggle(L10n.text("about.automatic-downloads"), isOn: Binding(
                             get: { model.automaticallyDownloadsUpdates }, set: model.setAutomaticallyDownloadsUpdates))
                             .panelSwitch()
@@ -56,8 +57,7 @@ struct AboutView: View {
             }
             if model.state == .ready {
                 Text(L10n.text(model.automaticallyChecksForUpdates ? "about.automatic-help" : "about.automatic-off"))
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .secondaryLabel()
                     .padding(.horizontal, 6)
             }
         }

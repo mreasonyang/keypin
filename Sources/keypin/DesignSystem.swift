@@ -8,44 +8,167 @@ enum PanelMetrics {
     static let titleHeight: CGFloat = 38
     static let footerHeight: CGFloat = 42
     static let setupFooterHeight: CGFloat = 62
+    static let settingInset: CGFloat = 41
     static let rowHeight: CGFloat = 40
     static let rowSpacing: CGFloat = 2
     static let visibleRows = 6
     static let viewport = CGFloat(visibleRows) * (rowHeight + rowSpacing) + rowHeight / 2
 }
 
-// MARK: - Materials and controls
+extension Color {
+    static func rgb(_ value: UInt32) -> Color {
+        Color(.sRGB, red: Double(value >> 16 & 255) / 255, green: Double(value >> 8 & 255) / 255,
+              blue: Double(value & 255) / 255)
+    }
+}
 
-/// Content sits on standard, legible surfaces. Glass is reserved for actions.
-private struct GroupSurface: ViewModifier {
+/// Gold marks the pin, not every interactive control. System colors remain
+/// responsible for keyboard focus, links, and text selection.
+enum PanelInk {
+    static let gold = Color.rgb(0xFFC458)
+    static let onGold = Color.rgb(0x41290A)
+    static let onDeck = Color.rgb(0xD2D7E0)
+
+    static func canvas(_ scheme: ColorScheme) -> Color { .rgb(scheme == .dark ? 0x1B1D21 : 0xF1F3F6) }
+    static func group(_ scheme: ColorScheme) -> Color { scheme == .dark ? .rgb(0x2B2E34) : .white }
+    static func selection(_ scheme: ColorScheme) -> Color { .rgb(scheme == .dark ? 0x4B4031 : 0xFFF1D6) }
+    static func deckTop(_ scheme: ColorScheme) -> Color { .rgb(scheme == .dark ? 0x393E48 : 0x353C49) }
+
+    static func secondary(_ scheme: ColorScheme, _ contrast: ColorSchemeContrast) -> Color {
+        if contrast == .increased { return .primary }
+        return .rgb(scheme == .dark ? 0xB9C0CB : 0x545C69)
+    }
+}
+
+/// Limit the influence of the desktop behind the window on the list and
+/// secondary labels. Reduce Transparency takes a fully opaque path.
+struct PanelBackground: View {
+    let inWindow: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduced
     @Environment(\.previewReduceTransparency) private var previewReduced
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.panelContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        let solid = reduced || previewReduced || contrast == .increased
+        ZStack {
+            if inWindow && !solid { WindowMaterial() }
+            PanelInk.canvas(scheme).opacity(solid ? 1 : 0.85)
+        }
+    }
+}
+
+struct KeyboardDeck: View {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        let top = PanelInk.deckTop(scheme)
+        let bottom = Color.rgb(scheme == .dark ? 0x292D35 : 0x232731)
+        shape.fill(LinearGradient(colors: [top, bottom], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(shape.strokeBorder(.white.opacity(contrast == .increased ? 0.6 : 0.15)))
+            .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+    }
+}
+
+private struct GroupSurface: ViewModifier {
+    @Environment(\.panelContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        let solid = reduced || previewReduced || contrast == .increased
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         content
             .background {
-                if solid {
-                    shape.fill(Color(nsColor: .controlBackgroundColor))
-                } else {
-                    shape.fill(Color.white.opacity(scheme == .dark ? 0.075 : 0.66))
-                }
+                shape.fill(PanelInk.group(scheme))
+                    .shadow(color: Color.black.opacity(scheme == .dark ? 0.1 : 0.045), radius: 1.5, y: 1)
             }
             .overlay {
-                shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.42 : 0.09), lineWidth: 1)
+                shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.44 : 0.085), lineWidth: 1)
                     .allowsHitTesting(false)
             }
+    }
+}
+
+/// Hint at more content only on the edges that actually overflow. A selected
+/// first or last row stays crisp once it reaches its end of the scroll range.
+struct PanelScroll<Content: View>: View {
+    let height: CGFloat
+    var inGroup = false
+    @ViewBuilder var content: Content
+    @Namespace private var viewport
+    @State private var overflow: Edge.Set = []
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduced
+    @Environment(\.previewReduceTransparency) private var previewReduced
+
+    var body: some View {
+        let space = viewport
+        let limit = height
+        ScrollView {
+            content.onGeometryChange(for: Edge.Set.self) { proxy in
+                let frame = proxy.frame(in: .named(space))
+                var edges: Edge.Set = []
+                if frame.minY < -1 { edges.insert(.top) }
+                if frame.maxY > limit + 1 { edges.insert(.bottom) }
+                return edges
+            } action: { overflow = $0 }
+        }
+        .frame(height: height)
+        .coordinateSpace(name: space)
+        .overlay(alignment: .top) { fade(.top) }
+        .overlay(alignment: .bottom) { fade(.bottom) }
+    }
+
+    @ViewBuilder private func fade(_ edge: Edge.Set) -> some View {
+        if overflow.contains(edge), !reduced, !previewReduced, contrast != .increased {
+            let surface = inGroup ? PanelInk.group(scheme) : PanelInk.canvas(scheme)
+            LinearGradient(colors: [surface, surface.opacity(0)],
+                           startPoint: edge == .top ? .top : .bottom,
+                           endPoint: edge == .top ? .bottom : .top)
+                .frame(height: inGroup ? 13 : 11)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+struct ShortcutKey: View {
+    let text: String
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelContrast) private var contrast
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 5, style: .continuous)
+        Text(text).font(.system(size: 11, weight: .medium, design: .rounded))
+            .monospacedDigit().fixedSize()
+            .padding(.horizontal, 5)
+            .frame(minWidth: 20, minHeight: 19)
+            .foregroundStyle(PanelInk.secondary(scheme, contrast))
+            .background(shape.fill(Color.primary.opacity(0.035)))
+            .overlay(shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.55 : 0.15)))
     }
 }
 
 extension View {
     func groupSurface() -> some View { modifier(GroupSurface()) }
 
+    func secondaryLabel() -> some View { modifier(SecondaryLabel()) }
+
     func panelSwitch() -> some View {
         labelsHidden().toggleStyle(.switch).controlSize(.small).fixedSize()
+    }
+}
+
+private struct SecondaryLabel: ViewModifier {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        content.font(.system(size: 12))
+            .foregroundStyle(PanelInk.secondary(scheme, contrast))
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -54,44 +177,91 @@ struct PanelActionStyle: ViewModifier {
     @Environment(\.previewLegacyAppearance) private var legacy
     @Environment(\.accessibilityReduceTransparency) private var reduced
     @Environment(\.previewReduceTransparency) private var previewReduced
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.panelContrast) private var contrast
 
     @ViewBuilder func body(content: Content) -> some View {
-        if !prominent {
-            content.buttonStyle(.bordered)
+        if prominent {
+            content.buttonStyle(PrimaryActionStyle())
         } else if #available(macOS 26.0, *), !legacy && !reduced && !previewReduced && contrast != .increased {
-            content.buttonStyle(.glassProminent)
+            content.buttonStyle(.glassProminent).tint(Color.rgb(0x536275))
         } else {
-            content.buttonStyle(.borderedProminent)
+            content.buttonStyle(.bordered)
         }
+    }
+}
+
+/// Keep the label and fill together even when the panel loses key-window
+/// status. Native swatches can dim independently of the text on macOS.
+private struct PrimaryActionStyle: ButtonStyle {
+    @Environment(\.controlSize) private var size
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.panelContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let large = size == .large
+        let shape = RoundedRectangle(cornerRadius: large ? 11 : 8, style: .continuous)
+        let neutral = Color.rgb(scheme == .dark ? 0x434750 : 0xE0E3E9)
+        let foreground = enabled ? PanelInk.onGold : PanelInk.secondary(scheme, contrast)
+        let fill = enabled ? PanelInk.gold : neutral
+
+        configuration.label
+            .font(.system(size: large ? 13 : 12, weight: .semibold))
+            .foregroundStyle(foreground)
+            .padding(.horizontal, large ? 15 : 10)
+            .frame(minHeight: large ? 34 : 26)
+            .background {
+                shape.fill(fill.gradient)
+                    .shadow(color: .black.opacity(enabled ? 0.10 : 0), radius: 1, y: 1)
+            }
+            .overlay {
+                shape.fill(configuration.isPressed ? .black.opacity(0.12) : .white.opacity(enabled && hovered ? 0.12 : 0))
+                    .overlay(shape.strokeBorder(foreground.opacity(contrast == .increased ? 0.64 : 0.18)))
+                    .allowsHitTesting(false)
+            }
+            .contentShape(shape)
+            .onHover { hovered = $0 }
     }
 }
 
 /// Use the same hit area, pressed feedback and disabled contrast for text and row actions.
 struct PanelButtonStyle: ButtonStyle {
-    var isRow = false
+    enum Kind { case action, row, inline }
+    let kind: Kind
+
+    init(_ kind: Kind = .action) { self.kind = kind }
 
     func makeBody(configuration: Configuration) -> some View {
-        HoverBody(configuration: configuration, isRow: isRow)
+        HoverBody(configuration: configuration, kind: kind)
     }
 
     private struct HoverBody: View {
         let configuration: Configuration
-        let isRow: Bool
+        let kind: Kind
         @State private var hovered = false
+        @Environment(\.colorScheme) private var scheme
         @Environment(\.isEnabled) private var enabled
-        @Environment(\.colorSchemeContrast) private var contrast
+        @Environment(\.panelContrast) private var contrast
 
         var body: some View {
             let highlight = enabled && (hovered || configuration.isPressed)
-            let opacity = configuration.isPressed || contrast == .increased ? 0.15 : 0.075
+            let row = kind == .row
+            let inline = kind == .inline
+            let highlightOpacity = configuration.isPressed || contrast == .increased ? 0.16 : 0.09
+            let shape = RoundedRectangle(cornerRadius: inline ? 7 : 9, style: .continuous)
             configuration.label
-                .font(isRow ? .body : .system(size: 12, weight: .medium))
-                .foregroundStyle(isRow || highlight || contrast == .increased ? Color.primary : .secondary)
-                .padding(.horizontal, isRow ? 0 : 7)
-                .frame(minWidth: 28, minHeight: 28)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.primary.opacity(highlight ? opacity : 0)))
+                .environment(\.keyPressed, configuration.isPressed)
+                .font(row ? .body : .system(size: 12, weight: inline ? .semibold : .medium))
+                .foregroundStyle(row || inline || highlight ? Color.primary : PanelInk.secondary(scheme, contrast))
+                .padding(.horizontal, row ? 0 : (inline ? 9 : 7))
+                .frame(minWidth: 28, minHeight: inline ? 25 : 28)
+                .background {
+                    shape.fill(Color.primary.opacity(highlight ? highlightOpacity : (inline ? 0.05 : 0)))
+                    if inline {
+                        shape.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.46 : 0.12))
+                    }
+                }
                 .contentShape(Rectangle())
                 .opacity(enabled ? 1 : 0.5)
                 .onHover { hovered = $0 }
@@ -117,76 +287,47 @@ struct ToolbarButton: View {
     }
 }
 
-// MARK: - KeyPin and source artwork
-
-/// Echo the raised middle key of the app icon. The symbol and text carry
-/// the state even with color differentiation or increased contrast enabled.
-struct PinKey: View {
-    var symbol = "pin.fill"
-    var active = true
-    var size: CGFloat = 38
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.colorSchemeContrast) private var contrast
-
-    var body: some View {
-        let dark = scheme == .dark
-        let lip = active ? Color(red: 0.75, green: 0.47, blue: 0.13) : Color(white: dark ? 0.23 : 0.71)
-        let top = active ? Color(red: 1, green: 0.88, blue: 0.59) : Color(white: dark ? 0.43 : 1)
-        let bottom = active ? Color(red: 0.99, green: 0.73, blue: 0.28) : Color(white: dark ? 0.31 : 0.89)
-        let ink = active ? Color(red: 0.30, green: 0.17, blue: 0.025) : Color.primary
-        let outline = RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-        ZStack {
-            outline.fill(lip)
-                .shadow(color: .black.opacity(0.1), radius: 2, y: 2)
-            outline.fill(LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom))
-                .overlay(outline.strokeBorder(.white.opacity(active ? 0.55 : 0.18), lineWidth: 1))
-                .overlay {
-                    Image(systemName: symbol)
-                        .font(.system(size: size * 0.43, weight: .semibold))
-                        .foregroundStyle(ink)
-                }
-                .padding(.horizontal, 1)
-                .padding(.bottom, size * 0.09)
-            outline.strokeBorder(Color.primary.opacity(contrast == .increased ? 0.62 : 0.14), lineWidth: 1)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
-
-/// Native input-method artwork keeps its colors and aspect ratio. When macOS
-/// supplies no icon, a key bearing the source's initial distinguishes the rows.
-struct SourceArtwork: View {
-    let image: NSImage
-    let name: String
-    var size: CGFloat = 24
-
-    var body: some View {
-        Group {
-            if image === MenuBarIcon.image, let initial = name.first(where: { $0.isLetter || $0.isNumber }) {
-                Text(String(initial).uppercased())
-                    .font(.system(size: size * 0.51, weight: .semibold, design: .rounded))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(width: size * 0.90, height: size * 0.84)
-                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(Color.primary.opacity(0.045)))
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(Color.secondary.opacity(0.65), lineWidth: 1))
-            } else {
-                Image(nsImage: image)
-                    .renderingMode(image.isTemplate ? .template : .original)
-                    .resizable().scaledToFit()
-                    .frame(width: size * 22 / 24, height: size * 18 / 24)
-            }
-        }
-        .foregroundStyle(.primary)
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Grouped preferences
+
+/// The same operation always gets the same icon in setup and preferences.
+enum SettingIcon: String {
+    case login = "power"
+    case language = "globe"
+    case keyboard = "keyboard"
+    case pin = "pin.fill"
+    case setup = "wand.and.stars"
+    case help = "questionmark"
+    case privacy = "hand.raised.fill"
+    case logs = "folder.fill"
+    case update = "arrow.down.circle"
+    case check = "arrow.clockwise"
+    case download = "square.and.arrow.down"
+    case warning = "exclamationmark.triangle.fill"
+    case about
+
+    private var tint: Color {
+        switch self {
+        case .login, .privacy: return .rgb(0x23786C)
+        case .language, .logs, .update: return .rgb(0x3C699C)
+        case .setup, .pin: return PanelInk.gold
+        case .warning: return .rgb(0xB14E2B)
+        default: return .rgb(0x545F70)
+        }
+    }
+
+    @ViewBuilder var image: some View {
+        if self == .about {
+            Image(nsImage: NSApplication.shared.applicationIconImage)
+                .resizable().interpolation(.high).frame(width: 22, height: 22)
+        } else {
+            Image(systemName: rawValue)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(self == .pin || self == .setup ? PanelInk.onGold : .white)
+                .frame(width: 22, height: 22)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(tint.gradient))
+        }
+    }
+}
 
 struct SettingsGroup<Content: View>: View {
     var title: String? = nil
@@ -197,7 +338,7 @@ struct SettingsGroup<Content: View>: View {
             if let title {
                 Text(title)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .secondaryLabel()
                     .padding(.horizontal, 5)
                     .accessibilityAddTraits(.isHeader)
             }
@@ -209,32 +350,25 @@ struct SettingsGroup<Content: View>: View {
 }
 
 struct SettingRow<Trailing: View>: View {
-    let symbol: String
+    let icon: SettingIcon
     let title: String
     var caption: String? = nil
     @ViewBuilder var trailing: Trailing
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: symbol)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 20, height: 22)
-                .accessibilityHidden(true)
+            icon.image.accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 8) {
                     Text(title)
-                        .font(.body)
+                        .font(.system(size: 13, weight: .medium))
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     trailing.fixedSize()
                 }
                 .frame(minHeight: 22)
                 if let caption {
-                    Text(caption)
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    Text(caption).secondaryLabel()
                 }
             }
         }
@@ -245,7 +379,7 @@ struct SettingRow<Trailing: View>: View {
 }
 
 struct InsetDivider: View {
-    var body: some View { Divider().padding(.leading, 39).padding(.trailing, 9) }
+    var body: some View { Divider().padding(.leading, PanelMetrics.settingInset).padding(.trailing, 9) }
 }
 
 /// Surface individual failures with their own retry action. A verbose system
@@ -256,16 +390,26 @@ struct NoticeView: View {
     var actionTitle: String? = nil
     var action: (() -> Void)? = nil
     var revealFile: (() -> Void)? = nil
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelContrast) private var contrast
 
     private var long: Bool { notice.message.count > 100 || notice.message.contains("\n") }
     private var isExpanded: Bool { expanded.contains(notice.id) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 9) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .foregroundStyle(.orange)
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let secure = notice.id == .secureInput
+        let tint = secure ? Color.rgb(scheme == .dark ? 0xA8D9FF : 0x27577E)
+                          : Color.rgb(scheme == .dark ? 0xFFB996 : 0x963E1D)
+        let background = secure ? Color.rgb(scheme == .dark ? 0x233548 : 0xE6F3FF)
+                                : Color.rgb(scheme == .dark ? 0x412E29 : 0xFFF1EA)
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: secure ? "lock.shield.fill" : "exclamationmark.triangle.fill")
+                .font(.system(size: 15, weight: .medium))
+                .foregroundStyle(tint)
+                .frame(width: 22, height: 17)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
                 // Keep retry and collapse visible even for a multi-screen error.
                 if isExpanded { actions }
                 Text(notice.message)
@@ -277,16 +421,17 @@ struct NoticeView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(11)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.orange.opacity(0.11)))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.orange.opacity(0.25)))
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .background(shape.fill(background))
+        .overlay(shape.strokeBorder(tint.opacity(contrast == .increased ? 0.75 : 0.2)).allowsHitTesting(false))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("notice-\(notice.id)")
     }
 
     @ViewBuilder private var actions: some View {
         if long || action != nil || revealFile != nil {
-            HStack(spacing: 14) {
+            HStack(spacing: 6) {
                 if let actionTitle, let action {
                     Button(actionTitle, action: action)
                         .accessibilityIdentifier("notice-action-\(notice.id)")
@@ -303,8 +448,8 @@ struct NoticeView: View {
                     .accessibilityIdentifier("notice-details-\(notice.id)")
                 }
             }
-            .buttonStyle(.link)
-            .font(.system(size: 12, weight: .medium))
+            .buttonStyle(PanelButtonStyle(.inline))
+            .padding(.top, 3)
         }
     }
 }
@@ -375,7 +520,15 @@ struct WindowMaterial: NSViewRepresentable {
 /// Debug previews can force the reduced-transparency path without changing system settings.
 private struct PreviewReduceTransparency: EnvironmentKey { static let defaultValue = false }
 private struct PreviewLegacyAppearance: EnvironmentKey { static let defaultValue = false }
+private struct PreviewIncreaseContrast: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
+    // An AppKit high-contrast appearance alone doesn't change SwiftUI's
+    // accessibility environment. Keep the system preference in normal use.
+    var panelContrast: ColorSchemeContrast { previewIncreaseContrast ? .increased : colorSchemeContrast }
+    var previewIncreaseContrast: Bool {
+        get { self[PreviewIncreaseContrast.self] }
+        set { self[PreviewIncreaseContrast.self] = newValue }
+    }
     var previewLegacyAppearance: Bool {
         get { self[PreviewLegacyAppearance.self] }
         set { self[PreviewLegacyAppearance.self] = newValue }

@@ -58,6 +58,21 @@ final class SourceSearchTests: XCTestCase {
         XCTAssertFalse(search.cancel(), "An always-visible search needs no dismissal step")
     }
 
+    func testShortCatalogSharesSearchVisibilityBetweenHeaderAndField() {
+        var search = SourceSearch()
+        XCTAssertFalse(search.showsField(sourceCount: PanelMetrics.visibleRows))
+        XCTAssertTrue(search.showsField(sourceCount: PanelMetrics.visibleRows + 1))
+        search.focus()
+        XCTAssertTrue(search.showsField(sourceCount: 1))
+        XCTAssertFalse(search.showsField(sourceCount: 0))
+        search.updateQuery("ABC")
+        XCTAssertTrue(search.cancel())
+        XCTAssertTrue(search.showsField(sourceCount: 2))
+        XCTAssertTrue(search.cancel())
+        XCTAssertFalse(search.showsField(sourceCount: 2))
+        XCTAssertTrue(SourceSearch(query: "ABC").showsField(sourceCount: 2))
+    }
+
     func testSetupNeverConfirmsAHiddenOrUnavailableSource() {
         var search = SourceSearch()
         let current = sources[0].id

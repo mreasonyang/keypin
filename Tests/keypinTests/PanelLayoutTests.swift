@@ -132,6 +132,35 @@ final class PanelLayoutTests: XCTestCase {
     }
 
     @MainActor
+    func testShortPickerReservesItsRowsWhenTheUserFiltersToNothing() async {
+        for setup in [false, true] {
+            for count in [1, 2, PanelMetrics.visibleRows] {
+                let model = model(sourceCount: count, initialSetup: setup)
+                let sizes = ["ABC", "No match"].map { query in
+                    fittingSize(Panel(model: model, maximumHeight: 420, initialQuery: query))
+                }
+                XCTAssertEqual(sizes[0].height, sizes[1].height, accuracy: 1)
+                XCTAssertEqual(sizes[1].width, PanelMetrics.popoverWidth)
+                XCTAssertLessThanOrEqual(sizes[1].height, 420)
+            }
+        }
+    }
+
+    @MainActor
+    func testContrastAndTransparencyDoNotMovePrimaryActions() async {
+        for setup in [false, true] {
+            for count in [2, 200] {
+                let panel = Panel(model: model(sourceCount: count, initialSetup: setup), maximumHeight: 420)
+                let normal = fittingSize(panel)
+                let accessible = fittingSize(panel.environment(\.previewIncreaseContrast, true)
+                    .environment(\.previewReduceTransparency, true))
+                XCTAssertEqual(normal.width, accessible.width)
+                XCTAssertEqual(normal.height, accessible.height, accuracy: 1)
+            }
+        }
+    }
+
+    @MainActor
     func testLongInputMethodNameCannotHideOnboardingConfirmation() async {
         let model = model(initialSetup: true)
         model.sources[0] = InputChoice(id: "layout.0", name: String(repeating: "日本語カスタム入力メソッド", count: 16))

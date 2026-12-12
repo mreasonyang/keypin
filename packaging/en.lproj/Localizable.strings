@@ -16,7 +16,7 @@
 
 "panel.empty" = "No input sources available";
 "panel.login" = "Launch at login";
-"panel.login.caption" = "Start in the menu bar when you log in to your Mac.";
+"panel.login.caption" = "Show KeyPin in the menu bar at login.";
 "panel.quit" = "Quit KeyPin";
 "panel.language" = "App language";
 "lang.system" = "Follow system language";
@@ -62,14 +62,18 @@
 "ui.back" = "Back";
 "ui.preferences" = "Settings";
 "ui.search" = "Search input sources";
+"ui.close-search" = "Close Search";
 "ui.clear" = "Clear search";
+"ui.matches" = "Showing %d of %d";
 "ui.no-results" = "No matching input sources";
 "ui.add-source" = "Add an input source in macOS Keyboard settings.";
 "ui.keyboard-settings" = "Keyboard Settings…";
 "ui.retry" = "Try Again";
 "ui.show-in-finder" = "Show in Finder";
-"ui.how-title" = "How to pause and resume";
-"ui.how-body" = "Turn pinning off to switch freely. Turn it on to restore your choice. You can also press ⇧⌘P in the panel or Option-click the menu bar icon. KeyPin waits during secure input.";
+"ui.how-title" = "Shortcuts & Tips";
+"ui.how-body" = "Option-click the menu bar icon to pause or resume a pin. Pause to switch freely. Resume to restore your choice. KeyPin waits during secure input.";
+"ui.shortcut-toggle" = "Pause or resume in the panel";
+"ui.shortcut-select" = "Navigate and choose";
 "ui.target" = "Selected source";
 "ui.current-badge" = "Current";
 "state.setup" = "Not set up";
@@ -90,9 +94,9 @@
 
 "setup.progress" = "Step %d of 2";
 "setup.choose-title" = "Choose an input source";
-"setup.choose-body" = "KeyPin switches back to your choice when you change apps.";
+"setup.choose-body" = "KeyPin restores your choice when you switch apps.";
 "setup.keep" = "Pin this source now";
-"setup.keep-caption" = "Switch now and keep using this source across apps.";
+"setup.keep-caption" = "Switch now and keep this source across apps.";
 "setup.menu-body" = "After closing this window, click the input source icon in the menu bar to pause or switch sources.";
 "setup.use-current" = "Use Current Source";
 "setup.save" = "Save Settings";
@@ -133,7 +137,7 @@
 "ui.quick-pause" = "Option-click to pause";
 "ui.quick-resume" = "Option-click to resume";
 "ui.switching-to" = "Switching to %@";
-"ui.waiting-for" = "Waiting to switch to %@";
+"ui.waiting-for" = "Waiting for %@";
 "ui.choose-hint" = "Choose a source to switch to it and keep it";
 "ui.secure-resume" = "Waiting for secure input to end";
 "warn.missing-short" = "Source missing. Choose another.";
@@ -143,10 +147,10 @@
 "ui.follow-system" = "Follow system";
 "about.review" = "Review Update";
 "about.automatic-checks" = "Check for updates automatically";
-"about.automatic-downloads" = "Download and install updates automatically";
+"about.automatic-downloads" = "Download and install automatically";
 "about.automatic-off" = "Turn on automatic checks to enable automatic downloads and installation.";
 "about.automatic-help" = "Automatic updates install when KeyPin quits. Review an update to install and restart now.";
-"about.update.idle" = "Check, download and install signed releases from GitHub.";
+"about.update.idle" = "Get signed updates from GitHub.";
 "about.update.unconfigured" = "In-app updates are unavailable in this build. Install new versions manually.";
 "about.update.available" = "Version %@ is available.";
 "about.update.reminder" = "Version %@ is available. Open Settings → About KeyPin to review.";

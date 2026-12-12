@@ -11,6 +11,10 @@ struct SourceSearch: Equatable {
 
     var isFiltering: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
+    func showsField(sourceCount: Int) -> Bool {
+        sourceCount > 0 && (sourceCount > PanelMetrics.visibleRows || requested || !query.isEmpty)
+    }
+
     func results(in sources: [InputChoice]) -> [InputChoice] {
         let terms = query.split(whereSeparator: \.isWhitespace)
         guard !terms.isEmpty else { return sources }
@@ -72,6 +76,8 @@ struct SourcePicker: View {
     let escape: () -> Void
     @State private var editing = false
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelContrast) private var contrast
 
     private var selectedID: String? {
         isSetup ? model.setupSourceID : (model.enabled ? model.pinnedID : nil)
@@ -80,25 +86,19 @@ struct SourcePicker: View {
     var body: some View {
         let results = search.results(in: model.sources)
         let cursor = search.highlighted(in: results)
-        let showsSearch = model.sources.count > PanelMetrics.visibleRows || search.requested || !search.query.isEmpty
         VStack(spacing: 8) {
-            if showsSearch {
-                SourceSearchField(search: $search, identifier: isSetup ? "setup-search" : "source-search",
-                                  move: move, submit: submit, escape: escape,
-                                  editingChanged: { editing = $0 })
-                    .accessibilityLabel(L10n.text("ui.search"))
-                    .accessibilityIdentifier(isSetup ? "setup-search" : "source-search")
-                    .frame(height: 30)
-                    .onDisappear { editing = false }
+            if search.showsField(sourceCount: model.sources.count) {
+                searchBar
             }
             SourceList(sources: results, totalCount: model.sources.count, selectedID: selectedID,
                        currentID: model.currentID, cursorID: cursor, isSetup: isSetup, viewport: viewport,
+                       canSelect: !model.configError,
                        duplicateNames: model.duplicateSourceNames, sourceIcon: model.sourceIcon(for:),
+                       refresh: isSetup ? nil : model.refreshSourceArtwork,
                        clear: {
                            search.updateQuery("")
                            focusSearch()
                        }, onSelect: select)
-                .disabled(model.configError)
         }
         .background {
             HiddenShortcut(key: "f", action: focusSearch)
@@ -116,7 +116,41 @@ struct SourcePicker: View {
         }
     }
 
+    private var searchBar: some View {
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        let identifier = isSetup ? "setup-search" : "source-search"
+        return HStack(spacing: 4) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(PanelInk.secondary(scheme, contrast))
+                .frame(width: 19)
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+            SourceSearchField(search: $search, identifier: identifier, move: move, submit: submit,
+                              escape: escape, editingChanged: { editing = $0 })
+                .accessibilityLabel(L10n.text("ui.search"))
+                .accessibilityIdentifier(identifier)
+                .frame(height: 22)
+            if search.query.isEmpty && !editing {
+                ShortcutKey(text: "⌘F").accessibilityHidden(true)
+                    .allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 32)
+        .background {
+            shape.fill(scheme == .dark ? Color.rgb(0x24272C) : .white)
+                .onTapGesture(perform: focusSearch)
+        }
+        .overlay {
+            shape.strokeBorder(editing ? Color(nsColor: .keyboardFocusIndicatorColor)
+                : Color.primary.opacity(contrast == .increased ? 0.6 : 0.15), lineWidth: editing ? 2 : 1)
+                .allowsHitTesting(false)
+        }
+        .onDisappear { editing = false }
+    }
+
     private func focusSearch() {
+        guard !model.sources.isEmpty else { return }
         search.focus(reveal: model.sources.count <= PanelMetrics.visibleRows)
     }
 
@@ -173,7 +207,13 @@ struct SourceSearchField: NSViewRepresentable {
         let field = NSSearchField()
         field.delegate = context.coordinator
         field.controlSize = .large
-        field.bezelStyle = .roundedBezel
+        field.isBezeled = false
+        field.isBordered = false
+        field.drawsBackground = false
+        field.font = .systemFont(ofSize: 13)
+        // Borderless search cells draw their magnifier over the placeholder
+        // on some systems. The bar owns the glyph, AppKit owns the clear button.
+        (field.cell as? NSSearchFieldCell)?.searchButtonCell = nil
         field.sendsSearchStringImmediately = true
         field.maximumRecents = 0
         field.setAccessibilityIdentifier(identifier)
@@ -183,7 +223,9 @@ struct SourceSearchField: NSViewRepresentable {
 
     func updateNSView(_ field: NSSearchField, context: Context) {
         context.coordinator.owner = self
-        field.placeholderString = L10n.text("ui.search")
+        field.placeholderAttributedString = NSAttributedString(
+            string: L10n.text("ui.search"),
+            attributes: [.foregroundColor: NSColor.secondaryLabelColor])
         field.setAccessibilityLabel(L10n.text("ui.search"))
         if field.stringValue != search.query, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
             field.stringValue = search.query
@@ -239,44 +281,57 @@ struct SourceList: View {
     var cursorID: String? = nil
     var isSetup = false
     var viewport: CGFloat = PanelMetrics.viewport
+    var canSelect = true
     var duplicateNames: Set<String> = []
     var sourceIcon: (String) -> NSImage = { _ in MenuBarIcon.image }
+    var refresh: (() -> Void)? = nil
     var clear: () -> Void = {}
     let onSelect: (String) -> Void
+    @Environment(\.colorScheme) private var scheme
 
     /// The height belongs to the unfiltered catalog, including zero-result searches.
-    private var fullHeight: CGFloat {
-        CGFloat(totalCount) * (PanelMetrics.rowHeight + PanelMetrics.rowSpacing) - PanelMetrics.rowSpacing
+    private func height(of count: Int) -> CGFloat {
+        max(0, CGFloat(count) * (PanelMetrics.rowHeight + PanelMetrics.rowSpacing) - PanelMetrics.rowSpacing)
     }
+    private var fullHeight: CGFloat { height(of: totalCount) }
     private var listHeight: CGFloat { min(fullHeight, viewport) }
 
     var body: some View {
         Group {
             if totalCount == 0 {
-                VStack(spacing: 6) {
-                    Image(systemName: "keyboard").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
+                VStack(spacing: 7) {
+                    emptyKey("keyboard")
                     Text(L10n.text("panel.empty")).font(.headline)
-                    Text(L10n.text("ui.add-source")).font(.callout).foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    Text(L10n.text("ui.add-source")).secondaryLabel()
+                    if let refresh {
+                        Button(action: refresh) {
+                            Label(L10n.text("setup.refresh"), systemImage: "arrow.clockwise")
+                        }
+                        .buttonStyle(PanelButtonStyle(.inline))
+                        .accessibilityIdentifier("source-refresh")
+                    }
                 }
+                .multilineTextAlignment(.center)
                 .padding(14)
                 .frame(maxWidth: .infinity)
             } else if sources.isEmpty {
                 let layout = listHeight >= 72 ? AnyLayout(VStackLayout(spacing: 6)) : AnyLayout(HStackLayout(spacing: 10))
                 layout {
                     if listHeight >= 110 {
-                        Image(systemName: "magnifyingglass").font(.title2).foregroundStyle(.secondary).accessibilityHidden(true)
+                        emptyKey("magnifyingglass")
                     }
-                    Text(L10n.text("ui.no-results")).font(.headline)
-                    Button(L10n.text("ui.clear"), action: clear)
-                        .buttonStyle(.link)
-                        .accessibilityIdentifier("clear-no-results")
+                    Text(L10n.text("ui.no-results")).font(.headline).multilineTextAlignment(.center)
+                    Button(action: clear) {
+                        Label(L10n.text("ui.clear"), systemImage: "xmark.circle")
+                    }
+                    .buttonStyle(PanelButtonStyle(.inline))
+                    .fixedSize()
+                    .accessibilityIdentifier("clear-no-results")
                 }
                 .frame(maxWidth: .infinity).frame(height: listHeight)
             } else if fullHeight > viewport {
                 ScrollViewReader { proxy in
-                    ScrollView { rows }
-                        .frame(height: listHeight)
+                    PanelScroll(height: listHeight, inGroup: true) { rows }
                         // SwiftUI attaches a newly hosted lazy scroll view after
                         // onAppear. Wait for layout before locating a distant pin.
                         .task {
@@ -292,8 +347,43 @@ struct SourceList: View {
                 rows.frame(height: listHeight, alignment: .top)
             }
         }
+        .overlay(alignment: .bottom) {
+            // Use spare room after filtering without covering results or
+            // changing the height under the pointer. Clearing stays available
+            // even when a configuration error temporarily disables selection.
+            if !sources.isEmpty, sources.count < totalCount, listHeight - height(of: sources.count) >= 40 {
+                filterSummary
+            }
+        }
         .padding(4)
         .groupSurface()
+    }
+
+    private var filterSummary: some View {
+        VStack(spacing: 5) {
+            Divider()
+            HStack {
+                Text(L10n.format("ui.matches", sources.count, totalCount))
+                    .monospacedDigit().secondaryLabel()
+                    .accessibilityIdentifier("filter-count")
+                Spacer(minLength: 4)
+                Button(action: clear) {
+                    HStack(spacing: 6) {
+                        Text(L10n.text("ui.clear"))
+                        ShortcutKey(text: "esc").accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(PanelButtonStyle())
+                .accessibilityIdentifier("clear-source-filter")
+            }
+        }
+        .padding(.leading, 10).padding(.trailing, 3).padding(.bottom, 3)
+    }
+
+    private func emptyKey(_ symbol: String) -> some View {
+        Keycap(finish: scheme == .dark ? .graphite : .ivory, size: 36) {
+            Image(systemName: symbol).font(.system(size: 16, weight: .medium))
+        }
     }
 
     private func reveal(using proxy: ScrollViewProxy, initial: Bool = false) {
@@ -308,6 +398,7 @@ struct SourceList: View {
                 SourceRow(source: source, icon: sourceIcon(source.id), selected: source.id == selectedID,
                           current: source.id == currentID, highlighted: source.id == cursorID,
                           showsID: duplicateNames.contains(source.name), isSetup: isSetup) { onSelect(source.id) }
+                    .disabled(!canSelect)
                     .id(source.id)
             }
         }
@@ -324,21 +415,22 @@ private struct SourceRow: View {
     let isSetup: Bool
     let action: () -> Void
     @State private var hovered = false
-    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.panelContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button(action: action) {
             HStack(spacing: 10) {
                 SourceArtwork(image: icon, name: source.name)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(source.name)
                         .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                        .lineLimit(1)
+                        .lineLimit(showsID ? 1 : 2)
                         .truncationMode(.middle)
                     if showsID {
-                        Text(source.id).font(.caption).foregroundStyle(.secondary)
+                        Text(source.id).font(.caption).foregroundStyle(PanelInk.secondary(scheme, contrast))
                             .lineLimit(1).truncationMode(.middle)
                     }
                 }
@@ -346,21 +438,36 @@ private struct SourceRow: View {
                 if current {
                     Text(L10n.text("ui.current-badge"))
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(PanelInk.secondary(scheme, contrast))
                         .fixedSize()
                         .accessibilityHidden(true)
                 }
-                Image(systemName: selected ? "checkmark" : (highlighted ? "return" : "pin"))
-                    .font(.system(size: 12, weight: selected ? .bold : .medium))
-                    .foregroundStyle(selected ? Color.accentColor : .secondary)
-                    .frame(width: 15)
-                    .opacity(selected || highlighted || (enabled && hovered && !isSetup) ? 1 : 0)
-                    .accessibilityHidden(true)
+                Group {
+                    if selected {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .heavy))
+                            .foregroundStyle(PanelInk.onGold)
+                            .frame(width: 18, height: 18)
+                            .background(Circle().fill(PanelInk.gold))
+                    } else {
+                        Image(systemName: highlighted ? "return" : "pin")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(PanelInk.secondary(scheme, contrast))
+                            .opacity(highlighted || (enabled && hovered && !isSetup) ? 1 : 0)
+                    }
+                }
+                .frame(width: 18)
+                .accessibilityHidden(true)
             }
             .padding(.horizontal, 10)
             .frame(height: PanelMetrics.rowHeight)
             .background {
-                if selected { shape.fill(Color.accentColor.opacity(contrast == .increased ? 0.23 : 0.12)) }
+                if selected {
+                    shape.fill(PanelInk.selection(scheme))
+                        .overlay(shape.strokeBorder(PanelInk.gold.opacity(contrast == .increased ? 1 : 0.46)))
+                } else if highlighted {
+                    shape.fill(Color.accentColor.opacity(0.08))
+                }
             }
             .overlay {
                 if highlighted {
@@ -369,7 +476,7 @@ private struct SourceRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(PanelButtonStyle(isRow: true))
+        .buttonStyle(PanelButtonStyle(.row))
         .onHover { hovered = $0 }
         .help([source.name, source.id, isSetup ? nil : L10n.text("ui.choose-hint")].compactMap { $0 }.joined(separator: "\n"))
         .accessibilityLabel(showsID ? source.name + ", " + source.id : source.name)

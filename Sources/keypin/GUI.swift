@@ -30,6 +30,7 @@ final class AppController: NSObject, NSApplicationDelegate {
     var previewAbout = false
     var previewCompact = false
     var previewReduced = false
+    var previewIncreasedContrast = false
     var previewLegacyAppearance = false
     var previewPopover = false
     var previewHeight: CGFloat?
@@ -122,6 +123,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                                                         initiallyExpanded: previewExpanded,
                                                         dismiss: { [weak self] in self?.popover.performClose(nil) })
             .environment(\.previewReduceTransparency, previewReduced)
+            .environment(\.previewIncreaseContrast, previewIncreasedContrast)
             .environment(\.previewLegacyAppearance, previewLegacyAppearance))
         // The panel measures itself; the popover follows its ideal height as pages change.
         host.sizingOptions = [.preferredContentSize]
@@ -246,6 +248,7 @@ final class AppController: NSObject, NSApplicationDelegate {
                                                           maximumHeight: maximumPanelHeight, initialQuery: previewQuery,
                                                           initiallyExpanded: previewExpanded)
                 .environment(\.previewReduceTransparency, previewReduced)
+                .environment(\.previewIncreaseContrast, previewIncreasedContrast)
                 .environment(\.previewLegacyAppearance, previewLegacyAppearance))
             // The shared header already reserves space for window controls. Don't add a second title-bar inset.
             if #available(macOS 13.3, *) { host.safeAreaRegions = [] }

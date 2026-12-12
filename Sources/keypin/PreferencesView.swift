@@ -12,35 +12,42 @@ struct PreferencesView: View {
             SettingsGroup {
                 loginRow
                 InsetDivider()
-                SettingRow(symbol: "globe", title: L10n.text("panel.language")) {
+                SettingRow(icon: .language, title: L10n.text("panel.language")) {
                     languageMenu
                 }
             }
 
             SettingsGroup {
-                navigation(symbol: "keyboard", title: L10n.text("ui.keyboard-settings"),
+                navigation(icon: .keyboard, title: L10n.text("ui.keyboard-settings"),
                            accessory: "arrow.up.forward", id: "settings-keyboard") {
                     openKeyboardSettings(isPreview: model.isPreview)
                 }
                 InsetDivider()
-                navigation(symbol: "wand.and.stars", title: L10n.text("setup.reopen"),
+                navigation(icon: .setup, title: L10n.text("setup.reopen"),
                            id: "setup-reopen", action: model.beginSetup)
                     .disabled(model.configError || model.loginBusy)
                 InsetDivider()
-                navigation(symbol: "questionmark.circle", title: L10n.text("ui.how-title"),
+                navigation(icon: .help, title: L10n.text("ui.how-title"),
                            accessory: showsHelp ? "chevron.up" : "chevron.down", id: "keeping-help") {
                     showsHelp.toggle()
                 }
                 .accessibilityValue(L10n.text(showsHelp ? "ui.less" : "ui.details"))
                 if showsHelp {
-                    Text(L10n.text("ui.how-body")).font(.callout).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.leading, 39).padding(.trailing, 10).padding(.bottom, 9)
+                    VStack(alignment: .leading, spacing: 6) {
+                        shortcut("ui.shortcut-toggle", keys: ["⇧⌘P"])
+                        shortcut("ui.search", keys: ["⌘F"])
+                        shortcut("ui.shortcut-select", keys: ["↑", "↓", "↩"])
+                        Text(L10n.text("ui.how-body")).secondaryLabel().padding(.top, 3)
+                    }
+                    .padding(.leading, PanelMetrics.settingInset)
+                    .padding(.trailing, 10).padding(.bottom, 10)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("shortcut-list")
                 }
             }
 
             SettingsGroup(title: L10n.text("ui.diagnostics")) {
-                SettingRow(symbol: "hand.raised", title: L10n.text("panel.diagnostic-metadata"),
+                SettingRow(icon: .privacy, title: L10n.text("panel.diagnostic-metadata"),
                            caption: L10n.text("panel.diagnostic-metadata-help")) {
                     Toggle(L10n.text("panel.diagnostic-metadata"), isOn: Binding(
                         get: { model.diagnosticMetadataEnabled }, set: model.setDiagnosticMetadataEnabled))
@@ -49,7 +56,7 @@ struct PreferencesView: View {
                         .accessibilityIdentifier("diagnostic-metadata")
                 }
                 InsetDivider()
-                navigation(symbol: "folder", title: L10n.text("ui.diagnostic-logs"),
+                navigation(icon: .logs, title: L10n.text("ui.diagnostic-logs"),
                            accessory: "arrow.up.forward", id: "diagnostic-logs", action: openDiagnosticLogs)
                     .help(L10n.text("ui.diagnostic-logs-help"))
                     .accessibilityHint(L10n.text("ui.diagnostic-logs-help"))
@@ -57,24 +64,33 @@ struct PreferencesView: View {
 
             SettingsGroup {
                 Button(action: showAbout) {
-                    SettingRow(symbol: "info.circle", title: L10n.text("about.title")) {
+                    SettingRow(icon: .about, title: L10n.text("about.title")) {
                         if let version = updates.pendingUpdateVersion {
                             Image(systemName: "arrow.down.circle.fill").foregroundStyle(Color.accentColor)
                                 .accessibilityLabel(L10n.format("about.update.available", version))
                         } else if let version = updates.info.version {
-                            Text(version).font(.callout).foregroundStyle(.secondary)
+                            Text(version).monospacedDigit().secondaryLabel()
                         }
                         accessory("chevron.right")
                     }
                 }
-                .buttonStyle(PanelButtonStyle(isRow: true))
+                .buttonStyle(PanelButtonStyle(.row))
                 .accessibilityIdentifier("about")
             }
         }
     }
 
+    private func shortcut(_ key: String, keys: [String]) -> some View {
+        HStack(spacing: 3) {
+            Text(L10n.text(key)).secondaryLabel()
+            Spacer(minLength: 3)
+            ForEach(keys, id: \.self) { ShortcutKey(text: $0) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private var loginRow: some View {
-        SettingRow(symbol: "power", title: L10n.text("panel.login")) {
+        SettingRow(icon: .login, title: L10n.text("panel.login")) {
             if model.loginBusy {
                 ProgressView().controlSize(.small).frame(width: 32)
                     .accessibilityLabel(L10n.text("state.updating"))
@@ -117,12 +133,12 @@ struct PreferencesView: View {
             .foregroundStyle(.secondary).frame(width: 14).accessibilityHidden(true)
     }
 
-    private func navigation(symbol: String, title: String, accessory symbolName: String = "chevron.right",
+    private func navigation(icon: SettingIcon, title: String, accessory symbolName: String = "chevron.right",
                             id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            SettingRow(symbol: symbol, title: title) { accessory(symbolName) }
+            SettingRow(icon: icon, title: title) { accessory(symbolName) }
         }
-        .buttonStyle(PanelButtonStyle(isRow: true))
+        .buttonStyle(PanelButtonStyle(.row))
         .accessibilityLabel(title)
         .accessibilityIdentifier(id)
     }
