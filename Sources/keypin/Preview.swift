@@ -43,7 +43,7 @@ enum Preview {
             if state == "config-error" || state == "settings-config-error" { loadFailed = true }
             if state == "settings-login-error" { loginFailed = true }
             if state == "first-login-error" { loginFailed = true; failed = true }
-            if state == "paused" { config.enabled = false; current = choices[0] }
+            if state == "paused" || state == "paused-long-name" { config.enabled = false; current = choices[0] }
             if state == "skipped" { config.sourceID = nil; config.enabled = false }
             if state == "paused-missing" { config.sourceID = "missing"; config.enabled = false }
             if state == "duplicates" {
@@ -68,10 +68,10 @@ enum Preview {
                     config.sourceID = current.id
                 }
             }
-            if state == "long-name" || state == "first-long-name" {
+            if ["long-name", "first-long-name", "first-long-confirm", "paused-long-name"].contains(state) {
                 choices[1] = InputChoice(id: choices[1].id,
                                         name: String(repeating: "Extended multilingual input source — 简体中文 · 日本語 · 한국어 · ", count: 4))
-                current = choices[1]
+                if state != "paused-long-name" { current = choices[1] }
             }
         }
 
@@ -181,7 +181,8 @@ enum Preview {
         // stay in the background even when they also write snapshots.
         controller.previewInBackground = arguments.contains("--smoke-test")
         let renderOnce = controller.previewInBackground || snapshot != nil
-        if state == "first-confirm" || renderOnce {
+        let startsOnConfirmation = state == "first-confirm" || state == "first-long-confirm"
+        if startsOnConfirmation || renderOnce {
             // Exercise real window creation and layout on CI's older macOS runtime.
             // This entry point only exists in debug builds with in-memory services.
             launchObserver = NotificationCenter.default.addObserver(
@@ -190,16 +191,22 @@ enum Preview {
                 DispatchQueue.main.async {
                     if let launchObserver { NotificationCenter.default.removeObserver(launchObserver) }
                     launchObserver = nil
-                    if state == "first-confirm" {
-                        controller.model.setupSourceID = "demo.squirrel"
-                        controller.model.setupStep = 1
-                    }
+                    if startsOnConfirmation { controller.model.confirmSetupChoice("demo.squirrel") }
                     guard renderOnce else { return }
+                    let audit = arguments.contains("--accessibility")
+                    if audit { PreviewAccessibility.prepare() }
+                    if arguments.contains("--exercise") {
+                        // Let the didFinishLaunching subscribers arm the catalog fixtures.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                            exercise(state: state, model: controller.model, recover: arguments.contains("--recover"))
+                        }
+                    }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                         guard let view = controller.previewContentView, view.window?.isVisible == true,
                               view.bounds.width >= 300, view.bounds.height >= 100,
                               view.bounds.height <= (controller.previewHeight ?? 580) + 1 else { exit(1) }
                         view.layoutSubtreeIfNeeded()
+                        if audit { PreviewAccessibility.report(view) }
                         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { exit(2) }
                         view.cacheDisplay(in: view.bounds, to: bitmap)
                         // A valid ideal size alone cannot catch headers and footers
@@ -211,10 +218,10 @@ enum Preview {
                             }
                         }
                         if let snapshot {
-                            // A popover's backdrop belongs to the system, outside
-                            // the view. Composite only its transparent pixels over
-                            // the native window color, never over desktop contents.
-                            if controller.previewPopover, let context = NSGraphicsContext(bitmapImageRep: bitmap) {
+                            // Compact layouts rely on a backdrop outside the view.
+                            // Use the native window color, never desktop contents.
+                            if controller.previewPopover || controller.previewCompact,
+                               let context = NSGraphicsContext(bitmapImageRep: bitmap) {
                                 NSGraphicsContext.saveGraphicsState()
                                 NSGraphicsContext.current = context
                                 view.effectiveAppearance.performAsCurrentDrawingAppearance {
@@ -233,6 +240,60 @@ enum Preview {
                     }
                 }
             }
+        }
+    }
+
+    /// Reach post-action screenshots through the normal model and in-memory
+    /// services. These checks exercise state transitions, not keyboard delivery.
+    private static func exercise(state: String, model: AppModel, recover: Bool) {
+        func check(_ condition: Bool, line: UInt = #line) {
+            guard condition else { fputs("Unexpected state in \(state) at line \(line)\n", stderr); exit(6) }
+        }
+        switch state {
+        case "first-refresh":
+            check(model.sources.isEmpty)
+            model.refreshSourceArtwork()
+            check(model.sources == Store.standardChoices && model.showsOnboarding)
+        case "first-source-gone":
+            model.confirmSetupChoice("demo.squirrel")
+            DispatchQueue.main.async {
+                check(model.setupStep == 1 && !model.canFinishSetup)
+                model.finishSetup()
+                check(model.showsOnboarding && model.isInitialSetup)
+                if recover {
+                    model.setupStep = 0
+                    model.refreshSourceArtwork()
+                    model.confirmSetupChoice("demo.squirrel")
+                    check(model.setupStep == 1 && model.canFinishSetup)
+                }
+            }
+        case "first-save-retry", "first-login-error":
+            model.confirmSetupChoice("demo.abc")
+            model.setupLoginRequested = true
+            model.finishSetup()
+            if state == "first-login-error" {
+                check(!model.showsOnboarding && !model.loginEnabled && model.notices.map(\.id) == [.input, .login])
+            } else {
+                check(model.showsOnboarding && model.setupStep == 1 && model.notices.map(\.id) == [.save])
+                check(!model.loginEnabled && model.currentID == "demo.squirrel")
+                if recover {
+                    model.finishSetup()
+                    check(!model.showsOnboarding && model.loginEnabled && model.currentID == "demo.abc")
+                    check(model.runtimeState == .keeping && model.notices.isEmpty)
+                }
+            }
+        case "settings-login-error":
+            model.setLogin(false)
+            check(model.loginEnabled && model.notices.map(\.id) == [.login])
+        case "retry-success":
+            check(model.canRetrySwitch)
+            model.retry()
+            check(model.runtimeState == .keeping && model.notices.isEmpty)
+        case "delayed-switch":
+            check(model.choose("demo.abc") && model.runtimeState == .switching)
+            model.pauseKeeping()
+            check(model.runtimeState == .paused && model.currentID == "demo.squirrel" && !model.switching)
+        default: check(false)
         }
     }
 
@@ -315,8 +376,11 @@ enum Preview {
                         let available = store.choices
                         store.choices.removeAll { $0.id == model.setupSourceID }
                         model.refresh()
-                        // Back → Refresh restores the missing source.
-                        store.pendingChoices = available
+                        // Keep the source absent during a second validation on
+                        // the confirmation page. Back → Refresh restores it.
+                        model.$setupStep.filter { $0 == 0 }.first()
+                            .sink { [weak store] _ in store?.pendingChoices = available }
+                            .store(in: &store.subscriptions)
                     }
                 }
                 .store(in: &store.subscriptions)

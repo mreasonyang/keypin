@@ -124,10 +124,10 @@
 "cli.err.runtime" = "앱 실행 상태를 확인할 수 없습니다.";
 
 "ui.keep" = "입력 소스 고정";
-"ui.keep-caption" = "앱을 전환해도 선택한 입력 소스를 유지합니다";
+"ui.keep-caption" = "앱을 바꿔도 입력 소스를 유지합니다";
 "ui.pause" = "입력 소스를 바꾸지 않고 고정 일시 정지";
 "ui.resume" = "입력 소스 고정 다시 시작";
-"ui.resume-source" = "일시 정지됨 · 다시 켜면 %@ 사용";
+"ui.resume-source" = "일시 정지 · 이전 선택 %@";
 "ui.pin-current" = "켜면 %@ 고정";
 "ui.pin-name" = "고정 대상은 %@입니다";
 "ui.quick-pause" = "⌥ 키를 누른 채 클릭하여 일시 정지";
@@ -135,7 +135,7 @@
 "ui.switching-to" = "%@로 전환 중";
 "ui.waiting-for" = "%@ 전환 대기 중";
 "ui.choose-hint" = "입력 소스를 선택하면 해당 소스로 전환하고 고정합니다";
-"ui.secure-resume" = "보안 입력이 끝나면 자동으로 다시 시작합니다";
+"ui.secure-resume" = "보안 입력 종료 후 자동으로 재개합니다";
 "warn.missing-short" = "저장된 입력 소스가 없습니다. 다시 선택하세요";
 "ui.diagnostics" = "개인정보 보호 및 진단";
 "ui.less" = "접기";

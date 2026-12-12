@@ -86,6 +86,8 @@ struct SourcePicker: View {
                 SourceSearchField(search: $search, identifier: isSetup ? "setup-search" : "source-search",
                                   move: move, submit: submit, escape: escape,
                                   editingChanged: { editing = $0 })
+                    .accessibilityLabel(L10n.text("ui.search"))
+                    .accessibilityIdentifier(isSetup ? "setup-search" : "source-search")
                     .frame(height: 30)
                     .onDisappear { editing = false }
             }

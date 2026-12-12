@@ -127,7 +127,7 @@
 "ui.keep-caption" = "Switch back when you change apps";
 "ui.pause" = "Pause without switching input sources";
 "ui.resume" = "Resume pinning";
-"ui.resume-source" = "Paused · Resume with %@";
+"ui.resume-source" = "Paused · %@ saved";
 "ui.pin-current" = "Turn on to keep %@";
 "ui.pin-name" = "Pinned to %@";
 "ui.quick-pause" = "Option-click to pause";
@@ -136,7 +136,7 @@
 "ui.waiting-for" = "Waiting to switch to %@";
 "ui.choose-hint" = "Choose a source to switch to it and keep it";
 "ui.secure-resume" = "Waiting for secure input to end";
-"warn.missing-short" = "Saved source unavailable. Choose another.";
+"warn.missing-short" = "Source missing. Choose another.";
 "ui.diagnostics" = "Privacy & Diagnostics";
 "ui.less" = "Show Less";
 "ui.details" = "Show Details";

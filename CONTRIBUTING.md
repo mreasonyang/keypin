@@ -57,7 +57,7 @@ KEYPIN_ARCH=universal ./scripts/ci.sh
 
 ```sh
 ./scripts/preview.sh --build-only
-python3 scripts/test-panel.py
+python3 scripts/test-panel.py --accessibility
 ```
 
 调试预览使用内存服务，不访问用户配置、不切换输入法、不注册登录项。预览包使用独立身份，release 不含预览入口。状态还包括 `missing`、`empty`、`failure`、`first-many`、`first-save-error`、`first-login-error`。`first-confirm` 直接进入引导确认页，`long-error` 提供长错误提示和长列表。关于页预览不连接更新源。
@@ -71,6 +71,21 @@ python3 scripts/test-panel.py
 在预览命令末尾添加 `legacy` 可检查旧系统使用的材质和按钮；`--smoke-test` 会在完成窗口渲染后退出。GitHub CI 还把 macOS 26 构建的同一份 Universal 包放到 macOS 15 的 arm64 与 x86_64 runner 上运行 CLI、辅助程序入口及五语言明暗界面。macOS 13/14 仍需实际系统验收。
 
 打包校验读取每个 Mach-O 架构的最低系统版本，拒绝主程序、辅助程序或 Sparkle 组件高于应用声明的系统要求。源码测试、打包验证、已安装应用和真实跨 App 输入验收不能互相替代。
+
+使用 `--accessibility` 时，预览只读取自己窗口里提供给 macOS 辅助功能的控件，检查本地化名称、角色、开关值和禁用状态。`accessibility.json` 记录各场景可识别的控件数量。该检查无法判断 VoiceOver 实际朗读的顺序与发音。批量脚本还会通过内存服务触发保存失败、目标移除、重试和恢复，结果截图带有 `exercise` 或 `recover` 后缀。
+
+## 打包应用的隔离验收
+
+在有图形会话的 Mac 上先运行 `./scripts/package.sh` 生成未配置生产更新源的开发包，再运行以下命令。第二条适用于已经有支持 JSON 命令行的旧版应用时。
+
+```sh
+python3 scripts/test-app-e2e.py
+python3 scripts/test-app-e2e.py --previous "/path/to/previous/KeyPin.app" --launchd
+```
+
+脚本先用随机输入法 ID 检查每个可执行文件能否读到独立的临时用户目录。通过后再验证命令行并发修改、后台进程启动与重启、配置损坏和修复、登录项归属迁移、命令链接、辅助程序退出码。提供 `--previous` 时，旧包在临时目录写入配置，随后由开发包原位替换。脚本不调用 `install` 或 `uninstall`，也不会要求用户注销。
+
+`--launchd` 通过随机名称的临时任务启动开发包，检查进程和锁后卸载该任务。仅当本机已有安全输入时可额外使用 `--secure-apply`，验证应用拒绝对当前输入法执行一次切换。脚本不会自行开启或关闭系统安全输入。真实跨应用切换、注销后启动和从生产源安装更新需要另行验收。
 
 ## 文档维护
 

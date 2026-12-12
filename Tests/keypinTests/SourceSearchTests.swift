@@ -75,10 +75,6 @@ final class SourceSearchTests: XCTestCase {
 
     @MainActor
     func testSearchEditorRoutesOnlyNavigationCommandsAndDefersToMarkedText() async {
-        final class Editor: NSTextView {
-            var composing = false
-            override func hasMarkedText() -> Bool { composing }
-        }
         var search = SourceSearch()
         var actions: [String] = []
         var editing = false
@@ -87,15 +83,20 @@ final class SourceSearchTests: XCTestCase {
                                      escape: { actions.append("cancel") }, editingChanged: { editing = $0 })
         let coordinator = owner.makeCoordinator()
         let field = NSSearchField()
-        let editor = Editor()
+        let editor = NSTextView()
         coordinator.controlTextDidBeginEditing(Notification(name: NSControl.textDidBeginEditingNotification, object: field))
         XCTAssertTrue(editing)
         let commands = [#selector(NSResponder.moveUp(_:)), #selector(NSResponder.moveDown(_:)),
                         #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.cancelOperation(_:))]
-        editor.composing = true
+        editor.setMarkedText("shuru", selectedRange: NSRange(location: 5, length: 0),
+                             replacementRange: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(editor.hasMarkedText())
         for command in commands { XCTAssertFalse(coordinator.control(field, textView: editor, doCommandBy: command)) }
         XCTAssertTrue(actions.isEmpty, "The IME owns navigation, confirmation and cancellation during composition")
-        editor.composing = false
+        XCTAssertEqual(editor.string, "shuru")
+        editor.insertText("输入", replacementRange: editor.markedRange())
+        XCTAssertFalse(editor.hasMarkedText())
+        XCTAssertEqual(editor.string, "输入")
         for command in commands { XCTAssertTrue(coordinator.control(field, textView: editor, doCommandBy: command)) }
         XCTAssertEqual(actions, ["move -1", "move 1", "choose", "cancel"])
         XCTAssertFalse(coordinator.control(field, textView: editor, doCommandBy: #selector(NSResponder.moveLeft(_:))))

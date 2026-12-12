@@ -103,7 +103,7 @@ struct PreferencesView: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Text(title)
+            Text(title).accessibilityLabel(L10n.text("panel.language"))
         }
         .menuStyle(.borderlessButton)
         .disabled(model.configError)

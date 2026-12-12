@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Render the isolated KeyPin preview on macOS for local visual review."""
 from itertools import product
+from functools import lru_cache
 from pathlib import Path
 import argparse
 import json
@@ -11,6 +12,7 @@ import subprocess
 parser = argparse.ArgumentParser()
 parser.add_argument("--preview", type=Path, default=Path("build/KeyPin Preview.app"))
 parser.add_argument("--output", type=Path, default=Path("build/panel-review"))
+parser.add_argument("--accessibility", action="store_true", help="Check native accessibility roles, names, and state")
 args = parser.parse_args()
 contents = args.preview / "Contents"
 with (contents / "Info.plist").open("rb") as info:
@@ -38,20 +40,110 @@ def scenarios():
         yield screen, "zh-Hans", "reduced"
         yield screen, "en", "dark", "legacy"
         yield screen, "zh-Hans", "light", "popover"
+    # The status copy has 36 fewer points in the actual menu-bar presentation.
+    # Include each locale and the long-name fallback at that width.
+    for language in ("zh-Hans", "zh-Hant", "en", "ja", "ko"):
+        for screen in ("active", "paused", "paused-missing", "secure", "waiting", "switching", "skipped",
+                       "paused-long-name", "first-confirm", "first-long-confirm", "about-update-ready"):
+            if language == "zh-Hans" and screen in ("active", "first-confirm"):
+                continue
+            yield screen, language, "light", "popover"
+    for screen in ("first-refresh", "first-source-gone", "first-save-retry", "first-login-error",
+                   "settings-login-error", "retry-success", "delayed-switch"):
+        yield screen, "zh-Hans", "light", "short", "--exercise"
+        if screen in ("first-source-gone", "first-save-retry"):
+            yield screen, "zh-Hans", "light", "short", "--exercise", "--recover"
+
+
+@lru_cache
+def strings(language):
+    path = contents / "Resources" / f"{language}.lproj/Localizable.strings"
+    return json.loads(subprocess.check_output(["/usr/bin/plutil", "-convert", "json", "-o", "-", path]))
+
+
+def audit(case, name, output):
+    screen, language = case[:2]
+    localized = strings(language)
+    nodes = json.loads(next(line[3:] for line in output.splitlines() if line.startswith("AX ")))
+    controls = {node["id"]: node for node in nodes if node["id"]}
+
+    def check(identifier, role, key=None, enabled=True, value=None):
+        node = controls.get(identifier)
+        assert node and node["role"] == role, f"{name}: missing {identifier} ({role})"
+        assert node["enabled"] == enabled, f"{name}: unexpected enabled state on {identifier}"
+        if key:
+            assert node["label"] == localized[key], f"{name}: incorrect localized name on {identifier}"
+        if value is not None:
+            assert node["value"] == value, f"{name}: incorrect value on {identifier}"
+        return node
+
+    for node in nodes:
+        if node["role"] in ("AXButton", "AXCheckBox", "AXTextField", "AXLink", "AXMenuButton"):
+            assert node["label"], f"{name}: unnamed {node['role']} ({node['id']})"
+    if screen in ("active", "paused", "paused-missing", "secure", "config-error", "paused-long-name"):
+        status = check("pin-status", "AXStaticText")
+        assert status["value"], f"{name}: missing status explanation"
+        if screen == "secure":
+            assert status["value"] == localized["ui.secure-resume"], name
+        keeping = screen in ("active", "secure")
+        check("keeping-enabled", "AXCheckBox", "ui.keep", screen not in ("paused-missing", "config-error"),
+              "1" if keeping else "0")
+        check("settings", "AXButton", "ui.preferences")
+        if screen in ("active", "secure"):
+            target = check("source-demo.squirrel", "AXButton")
+            assert localized["ui.target"] in target["value"], name
+            assert (localized["ui.current-badge"] in target["value"]) == (screen == "active"), name
+    if screen in ("many", "first-many", "many-200", "many-last", "long-error"):
+        check("setup-search" if screen == "first-many" else "source-search", "AXTextField", "ui.search")
+    if screen in ("first", "first-empty", "first-confirm", "first-long-confirm", "first-many", "first-source-gone"):
+        check("setup-skip", "AXButton", "setup.skip")
+        can_proceed = screen != "first-empty" and "--query=no-match" not in case
+        if screen == "first-source-gone" and "--recover" not in case:
+            can_proceed = False
+        check("setup-next", "AXButton", enabled=can_proceed)
+        if screen.endswith("confirm"):
+            check("setup-keep", "AXCheckBox", "setup.keep", value="1")
+            check("setup-login", "AXCheckBox", "panel.login", value="0")
+    if screen == "settings":
+        check("login-enabled", "AXCheckBox", "panel.login", value="1")
+        check("language", "AXMenuButton", "panel.language")
+        check("diagnostic-metadata", "AXCheckBox", "panel.diagnostic-metadata", value="0")
+    if screen in ("about-update-ready", "about-update-available"):
+        check("check-updates", "AXButton", "about.review" if screen.endswith("available") else "about.check")
+        check("automatic-update-checks", "AXCheckBox", "about.automatic-checks", value="0")
+        check("automatic-update-downloads", "AXCheckBox", "about.automatic-downloads", False, "0")
+    if screen == "duplicates":
+        assert check("source-demo.abc", "AXButton")["label"] != check("source-demo.other.abc", "AXButton")["label"], name
+    return len(controls)
 
 
 sizes = {}
+audits = {}
+audit_errors = []
 for case in scenarios():
     name = "-".join(part.removeprefix("--").replace("=", "-") for part in case)
     target = args.output / (name + ".png")
     command = [contents / "MacOS/keypin", "preview", *case, "--smoke-test", f"--snapshot={target.resolve()}"]
+    if args.accessibility:
+        command.append("--accessibility")
     result = subprocess.run(command, capture_output=True, text=True, timeout=25)
-    assert result.returncode == 0 and "PASS: preview window rendered" in result.stdout, f"Render failed for {name}"
+    detail = next((line for line in result.stderr.splitlines() if line.startswith("Unexpected state in ")), "")
+    assert result.returncode == 0 and "PASS: preview window rendered" in result.stdout, \
+        f"Render failed for {name} (exit {result.returncode}) {detail}"
+    if args.accessibility:
+        try:
+            audits[name] = audit(case, name, result.stdout)
+        except AssertionError as error:
+            audit_errors.append(str(error))
+            print(f"FAIL: {error}", flush=True)
     assert target.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), f"Missing snapshot for {name}"
     width, height = map(float, re.search(r"\(([\d.]+), ([\d.]+)\)", result.stdout).groups())
     assert width == (352 if "popover" in case else 388), name
     assert 100 <= height <= (420 if "short" in case else 580) + 0.5, name
     sizes[name] = [width, height]
+    if "popover" in case and case[0] in ("paused", "paused-missing", "secure", "waiting", "switching",
+                                         "skipped", "paused-long-name"):
+        assert sizes[name] == sizes[f"active-{case[1]}-light-popover"], f"Status moved the list in {name}"
     if case[-1].startswith("--query="):
         baseline = name.split("-query-")[0]
         if case[0] == "many":
@@ -60,4 +152,9 @@ for case in scenarios():
     if len(sizes) % 10 == 0:
         print(f"Rendered {len(sizes)} panels", flush=True)
 (args.output / "sizes.json").write_text(json.dumps(sizes, indent=2) + "\n")
+if args.accessibility:
+    (args.output / "accessibility.json").write_text(json.dumps(audits, indent=2) + "\n")
+    if audit_errors:
+        raise SystemExit(f"{len(audit_errors)} panels failed accessibility checks")
+    print(f"PASS: accessibility checks on {len(audits)} panels")
 print(f"PASS: {len(sizes)} native panels in {args.output}")

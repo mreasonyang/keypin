@@ -320,16 +320,18 @@ struct KeepingControl: View {
             PinKey(symbol: state == .paused ? "pin.slash" : state.symbol, active: state == .keeping)
             VStack(alignment: .leading, spacing: 3) {
                 Text(L10n.text("ui.keep")).font(.system(size: 15, weight: .semibold))
+                    .lineLimit(1)
+                    .accessibilityHidden(true) // The adjacent switch already announces this title.
+                // Two lines fit in the fixed 56 pt header, including in the
+                // narrower menu-bar popover. Keep the list stationary on pause.
                 Text(detail).font(.system(size: 12)).foregroundStyle(.secondary)
+                    .lineLimit(2)
                     .truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("pin-status")
             }
-            .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(L10n.text("ui.keep"))
-            .accessibilityValue(detail)
             .help(detail)
-            .accessibilityIdentifier("pin-status")
             Toggle(L10n.text("ui.keep"), isOn: Binding(get: { model.enabled }, set: model.setKeeping))
                 .toggleStyle(.switch).labelsHidden()
                 .disabled(!model.canToggleKeeping)
