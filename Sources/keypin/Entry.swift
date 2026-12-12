@@ -7,9 +7,7 @@ enum Entry {
     static func main() {
         let arguments = Array(CommandLine.arguments.dropFirst())
         switch FocusHelperInvocation.resolve(bundleIdentifier: Bundle.main.bundleIdentifier, arguments: arguments) {
-        case .focus(let sourceID):
-            FocusHelper.run(id: sourceID)
-        case .reject:
+        case .focus, .reject:
             fputs("KeyPin's focus helper must be launched by the installed application.\n", stderr)
             exit(EX_USAGE)
         case .application:
@@ -23,7 +21,6 @@ enum Entry {
             return
         }
         #endif
-        L10n.languageCode = L10n.normalized(ConfigStore.load().language)
         // background：登录项悄悄留在菜单栏，不弹窗口。
         // gui：明确打开窗口；桌面启动由 GUI 根据构建号判断是否为更新后重启。
         if arguments.first == "gui" || arguments.first == "background" {
@@ -36,6 +33,9 @@ enum Entry {
             launchGUI()
             return
         }
+        // The GUI resolves its language from the first model snapshot. Machine
+        // responses use stable codes and do not need a second configuration read.
+        if !arguments.contains("--json") { L10n.languageCode = ConfigStore.load().language }
         CLI.main(arguments)
     }
 

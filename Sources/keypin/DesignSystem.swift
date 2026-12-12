@@ -6,7 +6,7 @@ enum PanelMetrics {
     static let windowWidth: CGFloat = 388
     static let padding: CGFloat = 14
     static let titleHeight: CGFloat = 38
-    static let footerHeight: CGFloat = 42
+    static let footerHeight: CGFloat = 40
     static let setupFooterHeight: CGFloat = 62
     static let settingInset: CGFloat = 41
     static let rowHeight: CGFloat = 40
@@ -27,16 +27,54 @@ extension Color {
 enum PanelInk {
     static let gold = Color.rgb(0xFFC458)
     static let onGold = Color.rgb(0x41290A)
-    static let onDeck = Color.rgb(0xD2D7E0)
+    static func canvas(_ scheme: ColorScheme) -> Color { .rgb(scheme == .dark ? 0x1C1D20 : 0xF4F5F7) }
+    static func group(_ scheme: ColorScheme) -> Color { scheme == .dark ? .rgb(0x2B2D31) : .white }
+    static func selection(_ scheme: ColorScheme) -> Color { .rgb(scheme == .dark ? 0x473B2B : 0xFFF1D6) }
 
-    static func canvas(_ scheme: ColorScheme) -> Color { .rgb(scheme == .dark ? 0x1B1D21 : 0xF1F3F6) }
-    static func group(_ scheme: ColorScheme) -> Color { scheme == .dark ? .rgb(0x2B2E34) : .white }
-    static func selection(_ scheme: ColorScheme) -> Color { .rgb(scheme == .dark ? 0x4B4031 : 0xFFF1D6) }
-    static func deckTop(_ scheme: ColorScheme) -> Color { .rgb(scheme == .dark ? 0x393E48 : 0x353C49) }
+    static func match(_ scheme: ColorScheme) -> (ink: Color, background: Color) {
+        scheme == .dark ? (.rgb(0xFFE8B7), .rgb(0x674D23)) : (onGold, .rgb(0xFFE3A3))
+    }
 
     static func secondary(_ scheme: ColorScheme, _ contrast: ColorSchemeContrast) -> Color {
         if contrast == .increased { return .primary }
         return .rgb(scheme == .dark ? 0xB9C0CB : 0x545C69)
+    }
+}
+
+/// Pair the physical key, caption and surface with the same state. The icon
+/// and the localized status are always present, independent of color vision.
+enum PinTone: CaseIterable {
+    case active, paused, waiting, attention
+
+    init(_ state: RuntimeState) {
+        switch state {
+        case .keeping, .setup: self = .active
+        case .paused, .stopped: self = .paused
+        case .waiting, .switching, .secureInput: self = .waiting
+        case .missingSource, .error, .conflictPaused: self = .attention
+        }
+    }
+
+    var key: KeyFinish {
+        switch self {
+        case .active: return .gold
+        case .paused: return .ivory
+        case .waiting: return .frost
+        case .attention: return .peach
+        }
+    }
+
+    func palette(_ scheme: ColorScheme) -> (start: Color, end: Color, ink: Color) {
+        switch (self, scheme == .dark) {
+        case (.active, false): return (.rgb(0xFFEAC0), .rgb(0xFFF9EF), .rgb(0x78511B))
+        case (.active, true): return (.rgb(0x4C3B25), .rgb(0x312D29), .rgb(0xFFD58A))
+        case (.paused, false): return (.rgb(0xEAEDF2), .white, .rgb(0x525C69))
+        case (.paused, true): return (.rgb(0x383C44), .rgb(0x2B2D31), .rgb(0xC8CED8))
+        case (.waiting, false): return (.rgb(0xDDEEFF), .rgb(0xF6FAFF), .rgb(0x365B7E))
+        case (.waiting, true): return (.rgb(0x293F56), .rgb(0x282F39), .rgb(0xB4D9FF))
+        case (.attention, false): return (.rgb(0xFFE4D5), .rgb(0xFFF8F4), .rgb(0x8E4126))
+        case (.attention, true): return (.rgb(0x503328), .rgb(0x332E2D), .rgb(0xFFC2AA))
+        }
     }
 }
 
@@ -59,16 +97,18 @@ struct PanelBackground: View {
 }
 
 struct KeyboardDeck: View {
+    let tone: PinTone
+    var hovered = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.panelContrast) private var contrast
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
-        let top = PanelInk.deckTop(scheme)
-        let bottom = Color.rgb(scheme == .dark ? 0x292D35 : 0x232731)
-        shape.fill(LinearGradient(colors: [top, bottom], startPoint: .topLeading, endPoint: .bottomTrailing))
-            .overlay(shape.strokeBorder(.white.opacity(contrast == .increased ? 0.6 : 0.15)))
-            .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+        let paint = tone.palette(scheme)
+        shape.fill(LinearGradient(colors: [paint.start, paint.end], startPoint: .topLeading, endPoint: .bottomTrailing))
+            .overlay(shape.strokeBorder(paint.ink.opacity(contrast == .increased ? 0.75 : (hovered ? 0.42 : 0.2)),
+                                        lineWidth: hovered && contrast == .increased ? 2 : 1))
+            .shadow(color: .black.opacity(0.045), radius: 1.5, y: 1)
     }
 }
 
@@ -156,9 +196,6 @@ extension View {
 
     func secondaryLabel() -> some View { modifier(SecondaryLabel()) }
 
-    func panelSwitch() -> some View {
-        labelsHidden().toggleStyle(.switch).controlSize(.small).fixedSize()
-    }
 }
 
 private struct SecondaryLabel: ViewModifier {
@@ -252,6 +289,7 @@ struct PanelButtonStyle: ButtonStyle {
             let shape = RoundedRectangle(cornerRadius: inline ? 7 : 9, style: .continuous)
             configuration.label
                 .environment(\.keyPressed, configuration.isPressed)
+                .environment(\.keyHovered, highlight)
                 .font(row ? .body : .system(size: 12, weight: inline ? .semibold : .medium))
                 .foregroundStyle(row || inline || highlight ? Color.primary : PanelInk.secondary(scheme, contrast))
                 .padding(.horizontal, row ? 0 : (inline ? 9 : 7))
@@ -380,6 +418,50 @@ struct SettingRow<Trailing: View>: View {
 
 struct InsetDivider: View {
     var body: some View { Divider().padding(.leading, PanelMetrics.settingInset).padding(.trailing, 9) }
+}
+
+/// Keep the native switch as the only VoiceOver and keyboard target. The
+/// visible label also accepts pointer clicks without wrapping a control in a
+/// second button or intercepting clicks and drags on the switch itself.
+struct SettingSwitch: View {
+    let icon: SettingIcon
+    let title: String
+    let id: String
+    var caption: String? = nil
+    @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var enabled
+    @State private var hovered = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    icon.image
+                    Text(title)
+                        .font(.system(size: 13, weight: .medium))
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { if enabled { isOn.toggle() } }
+                .accessibilityHidden(true)
+                Toggle(title, isOn: $isOn)
+                    .labelsHidden().toggleStyle(.switch).controlSize(.small).fixedSize()
+                    .accessibilityLabel(title)
+                    .accessibilityHint(caption ?? "")
+                    .accessibilityIdentifier(id)
+            }
+            .onHover { hovered = $0 }
+            if let caption {
+                Text(caption).secondaryLabel()
+                    .padding(.leading, PanelMetrics.settingInset - 9)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(Color.primary.opacity(hovered && enabled ? 0.055 : 0)))
+    }
 }
 
 /// Surface individual failures with their own retry action. A verbose system
@@ -553,6 +635,7 @@ struct HiddenShortcut: View {
     var body: some View {
         Button("", action: action)
             .keyboardShortcut(key, modifiers: modifiers)
+            .focusable(false)
             .frame(width: 0, height: 0)
             .opacity(0)
             .accessibilityHidden(true)

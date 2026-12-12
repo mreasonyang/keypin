@@ -24,7 +24,13 @@ final class PanelPaletteTests: XCTestCase {
             try assertReadable(secondary, on: PanelInk.group(scheme))
             try assertReadable(secondary, on: PanelInk.canvas(scheme))
             try assertReadable(secondary, on: PanelInk.selection(scheme))
-            try assertReadable(PanelInk.onDeck, on: PanelInk.deckTop(scheme))
+            let match = PanelInk.match(scheme)
+            try assertReadable(match.ink, on: match.background)
+            for tone in PinTone.allCases {
+                let colors = tone.palette(scheme)
+                try assertReadable(colors.ink, on: colors.start)
+                try assertReadable(colors.ink, on: colors.end)
+            }
         }
     }
 

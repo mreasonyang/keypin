@@ -1,5 +1,6 @@
 "app.name" = "KeyPin";
 "ui.diagnostic-logs" = "진단 로그 열기…";
+"ui.logs-retention" = "이 Mac에만 저장 · 최대 7일 · 1.5 MiB 한도";
 "panel.diagnostic-metadata" = "앱 식별 정보 기록";
 "warn.diagnostic-cleanup" = "앱 식별 정보 기록은 꺼졌지만 일부 기존 로그에서 삭제하지 못했습니다. 공유하기 전에 로그 폴더를 확인하세요.";
 "panel.diagnostic-metadata-help" = "기본값은 꺼짐입니다. 켜면 보안 입력 중 앱 ID와 PID를 기록하며, 끄면 기존 로그에서도 삭제합니다.";
@@ -74,6 +75,7 @@
 "ui.how-body" = "고정 후 ⌥ 키를 누른 채 메뉴 막대 아이콘을 클릭하면 일시 정지하거나 재개합니다. 재개하면 이전 선택으로 돌아갑니다. 보안 입력 중에는 전환을 보류합니다.";
 "ui.shortcut-toggle" = "기본 패널에서 일시 정지 또는 재개";
 "ui.shortcut-select" = "이동 및 선택";
+"ui.shortcut-clear" = "검색 지우기 또는 뒤로";
 "ui.target" = "선택한 입력 소스";
 "ui.current-badge" = "현재";
 "state.setup" = "설정 전";
@@ -94,6 +96,7 @@
 
 "setup.progress" = "%d / 2단계";
 "setup.choose-title" = "입력 소스 선택";
+"setup.example-key" = "한";
 "setup.choose-body" = "앱을 전환하면 KeyPin이 선택한 입력 소스로 자동으로 돌아갑니다.";
 "setup.keep" = "지금 고정하기";
 "setup.keep-caption" = "지금 선택한 입력 소스로 전환하고 다른 앱에서도 유지합니다.";
@@ -129,6 +132,7 @@
 
 "ui.keep" = "입력 소스 고정";
 "ui.keep-caption" = "앱을 바꿔도 입력 소스를 유지합니다";
+"ui.active-source" = "%@ 고정 중";
 "ui.pause" = "입력 소스를 바꾸지 않고 고정 일시 정지";
 "ui.resume" = "입력 소스 고정 다시 시작";
 "ui.resume-source" = "일시 정지 · 이전 선택 %@";
@@ -139,6 +143,10 @@
 "ui.switching-to" = "%@로 전환 중";
 "ui.waiting-for" = "%@ 전환 대기 중";
 "ui.choose-hint" = "입력 소스를 선택하면 해당 소스로 전환하고 고정합니다";
+"ui.switch-and-keep" = "전환 및 고정";
+"ui.pinned" = "고정 중";
+"ui.pin-this" = "이 입력 소스 고정";
+"ui.select-source" = "이 입력 소스 선택";
 "ui.secure-resume" = "보안 입력 종료 후 자동으로 재개합니다";
 "warn.missing-short" = "저장된 입력 소스가 없습니다. 다시 선택하세요";
 "ui.diagnostics" = "개인정보 보호 및 진단";

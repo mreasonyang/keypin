@@ -16,28 +16,37 @@ enum MenuBarIcon {
     }
 
     private static func hasSingleInkOnTransparency(_ source: NSImage) -> Bool {
-        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 44, pixelsHigh: 36,
-                                            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                            isPlanar: false, colorSpaceName: .deviceRGB,
-                                            bytesPerRow: 0, bitsPerPixel: 0),
-              let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return false }
+        // Use a known, fixed-size RGBA buffer. AppKit's per-pixel colorAt
+        // would allocate and convert up to 1,584 NSColors for a single glyph.
+        let width = 44, height = 36
+        let format = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
+        guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                     bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                     bitmapInfo: format), let bytes = bitmap.data else { return false }
+        let rect = NSRect(x: 0, y: 0, width: width, height: height)
+        bitmap.clear(rect)
         NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = context
-        context.cgContext.clear(CGRect(x: 0, y: 0, width: 44, height: 36))
-        source.draw(in: NSRect(x: 0, y: 0, width: 44, height: 36),
-                    from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: bitmap, flipped: false)
+        source.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
+        let pixels = UnsafeRawBufferPointer(start: bytes, count: bitmap.bytesPerRow * height)
         var transparent = false
         var darkest: CGFloat = 1
         var lightest: CGFloat = 0
         var visible = false
-        for y in 0..<36 {
-            for x in 0..<44 {
-                guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                if color.alphaComponent < 0.05 { transparent = true }
-                guard color.alphaComponent > 0.1 else { continue }
-                let channels = [color.redComponent, color.greenComponent, color.blueComponent]
-                guard let low = channels.min(), let high = channels.max(), high - low < 0.04 else { return false }
+        for y in 0..<height {
+            let base = bitmap.bytesPerRow * y
+            for x in 0..<width {
+                let offset = base + x * 4
+                let alpha = pixels[offset + 3]
+                if alpha < 13 { transparent = true }
+                guard alpha > 25 else { continue }
+                // Un-premultiply so an antialiased edge has the same ink as
+                // its opaque center. Skip pixels below ten percent opacity.
+                let r = pixels[offset], g = pixels[offset + 1], b = pixels[offset + 2]
+                let low = CGFloat(min(r, g, b)) / CGFloat(alpha)
+                let high = CGFloat(max(r, g, b)) / CGFloat(alpha)
+                guard high - low < 0.04 else { return false }
                 darkest = min(darkest, low)
                 lightest = max(lightest, high)
                 if lightest - darkest > 0.12 { return false }

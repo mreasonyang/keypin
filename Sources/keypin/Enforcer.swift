@@ -12,61 +12,6 @@ enum SwitchOutcome: Equatable {
     case busy
 }
 
-/// CJK input methods still need the isolated focus workaround on affected macOS versions.
-/// The helper validates its request again because configuration may change while it starts.
-enum FocusHelper {
-    static let secureExit: Int32 = 75
-    static let staleExit: Int32 = 76
-    static let missingExit: Int32 = 77
-    static let switchExit: Int32 = 78
-
-    static func requestIsCurrent(id: String, automatic: Bool, config: Config) -> Bool {
-        config.sourceID == id && (!automatic || config.enabled)
-    }
-
-    static func run(id: String) -> Never {
-        let automatic = CommandLine.arguments.contains("--automatic")
-        guard requestIsCurrent(id: id, automatic: automatic, config: ConfigStore.load()) else {
-            exit(staleExit)
-        }
-        guard !IsSecureEventInputEnabled() else { exit(secureExit) }
-        guard let target = Catalog.find(id) else { exit(missingExit) }
-        let app = NSApplication.shared
-        app.setActivationPolicy(.accessory)
-        guard let screen = NSScreen.main else { exit(switchExit) }
-        guard requestIsCurrent(id: id, automatic: automatic, config: ConfigStore.load()) else {
-            exit(staleExit)
-        }
-        guard !IsSecureEventInputEnabled() else { exit(secureExit) }
-        guard TISSelectInputSource(target.ref) == noErr else { exit(switchExit) }
-
-        let side: CGFloat = 3
-        let frame = screen.visibleFrame
-        let window = NSWindow(
-            contentRect: NSRect(x: frame.maxX - side - 8, y: frame.minY + 8, width: side, height: side),
-            styleMask: [.titled], backing: .buffered, defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.titlebarAppearsTransparent = true
-        window.level = .screenSaver
-        window.collectionBehavior = [.canJoinAllSpaces, .stationary]
-        guard !IsSecureEventInputEnabled() else { exit(secureExit) }
-        guard requestIsCurrent(id: id, automatic: automatic, config: ConfigStore.load()) else {
-            exit(staleExit)
-        }
-        window.makeKeyAndOrderFront(nil)
-        app.activate(ignoringOtherApps: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(150)) {
-            guard requestIsCurrent(id: id, automatic: automatic, config: ConfigStore.load()) else {
-                exit(staleExit)
-            }
-            exit(Catalog.current().id == id ? 0 : switchExit)
-        }
-        app.run()
-        exit(switchExit)
-    }
-}
-
 struct EnforcementTarget {
     let id: String
     let requiresFocus: Bool
@@ -176,8 +121,18 @@ final class FocusProcessJob {
     }
 }
 
+/// One main-thread sample shared between the menu and passive enforcement.
+/// A sample can rule out a switch but never authorize a mutation on its own.
+struct EnforcementObservation {
+    let config: Config
+    let currentID: String
+    let secureInput: Bool
+    let targetMissing: Bool
+}
+
 final class Enforcer: NSObject {
     static let shared = Enforcer()
+    var onPoll: ((_ reloadCatalog: Bool) -> EnforcementObservation?)?
     var onUpdate: (() -> Void)?
     var onAutomaticOutcome: ((SwitchOutcome) -> Void)?
 
@@ -192,7 +147,7 @@ final class Enforcer: NSObject {
     private var active: Request?
     private var pending: Request?
     private var cancelActive: (() -> Void)?
-    private var cancelledManualToken: UUID?
+    private var activeCancelled = false
     private var completionDepth = 0
     private var ignoreActivationUntil = Date.distantPast
     private var nextFocusAt = Date.distantPast
@@ -200,10 +155,16 @@ final class Enforcer: NSObject {
     private var started = false
     private var workspaceObservers: [NSObjectProtocol] = []
     private var timer: Timer?
+    private let checks = DispatchSource.makeUserDataOrSource(queue: .main)
 
     init(dependencies: EnforcementDependencies = .live) {
         self.dependencies = dependencies
         super.init()
+        checks.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.kick(reloadCatalog: self.checks.data & 2 != 0)
+        }
+        checks.activate()
     }
 
     deinit {
@@ -212,23 +173,36 @@ final class Enforcer: NSObject {
             workspaceObservers.forEach(NSWorkspace.shared.notificationCenter.removeObserver)
         }
         timer?.invalidate()
-        cancelActive?()
+        checks.cancel()
+        if !activeCancelled { cancelActive?() }
     }
 
     var suppressesActivation: Bool { dependencies.now() < ignoreActivationUntil }
     var isSwitching: Bool { active != nil }
     var isConflictPaused: Bool { automaticGuard.isPaused(at: dependencies.uptime()) }
 
-    /// Explicit pause cancels GUI-owned manual work without affecting a later one-time selection.
-    /// Keep the active slot until the child exits, so a replacement cannot overlap that process.
+    /// Do not cancel any subsequent one-time selection made while paused.
     func cancelManualRequests() {
-        let queued = pending?.force == true ? pending : nil
+        cancelRequests { $0.force }
+    }
+
+    func cancelForPause() {
+        automaticGuard.reset()
+        cancelRequests { _ in true }
+    }
+
+    /// Keep the active slot until the child exits, so a replacement cannot overlap it.
+    private func cancelRequests(where matches: (Request) -> Bool) {
+        let queued = pending.flatMap { matches($0) ? $0 : nil }
         if queued != nil { pending = nil }
-        if let active, active.force, cancelledManualToken != active.token {
-            cancelledManualToken = active.token
-            cancelActive?()
-        }
+        if let active, matches(active) { cancelCurrent() }
         queued?.finish?(.busy)
+    }
+
+    private func cancelCurrent() {
+        guard active != nil, !activeCancelled else { return }
+        activeCancelled = true
+        cancelActive?()
     }
 
     func start() {
@@ -243,7 +217,7 @@ final class Enforcer: NSObject {
         let workspace = NSWorkspace.shared.notificationCenter
         workspaceObservers.append(workspace.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-        ) { [weak self] _ in self?.kick() })
+        ) { [weak self] _ in self?.scheduleCheck(reloadCatalog: true) })
         workspaceObservers.append(workspace.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
         ) { [weak self] note in
@@ -251,40 +225,70 @@ final class Enforcer: NSObject {
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
             if app?.processIdentifier == ProcessInfo.processInfo.processIdentifier { return }
             if self.suppressesActivation { return }
-            self.kick()
+            self.scheduleCheck()
         })
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            // Secure input can end without an app/input-source notification, even while paused.
-            self?.kick()
+        // Secure input can end without an app/input-source notification, even
+        // while paused. Let the system batch the two-second safety check.
+        let timer = Timer(fire: Date(timeIntervalSinceNow: 2), interval: 2, repeats: true) { [weak self] _ in
+            self?.scheduleCheck()
         }
+        timer.tolerance = 0.1
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
     }
 
-    @objc private func inputSourceChanged() {
-        DispatchQueue.main.async { [weak self] in self?.kick() }
+    @objc private func inputSourceChanged() { scheduleCheck() }
+    @objc private func configChanged() { scheduleCheck() }
+
+    /// Coalesce same-turn notifications before queueing UI work. OR preserves
+    /// a wake request even if followed immediately by many ordinary events.
+    func scheduleCheck(reloadCatalog: Bool = false) {
+        checks.or(data: reloadCatalog ? 2 : 1)
     }
 
-    @objc private func configChanged() {
-        DispatchQueue.main.async { [weak self] in self?.kick() }
-    }
-
-    func kick() {
-        onUpdate?()
-        enforce(force: false)
+    func kick(reloadCatalog: Bool = false) {
+        let sample = onPoll?(reloadCatalog)
+        if sample == nil { onUpdate?() }
+        submit(force: false, sample: sample, finish: nil)
     }
 
     /// Manual requests always produce a result. A newer manual choice replaces only queued work.
     func enforce(force: Bool, finish: ((SwitchOutcome) -> Void)? = nil) {
-        let config = dependencies.config()
+        submit(force: force, sample: nil, finish: finish)
+    }
+
+    private func submit(force: Bool, sample: EnforcementObservation?, finish: ((SwitchOutcome) -> Void)?) {
+        let config = sample?.config ?? dependencies.config()
+        let wasPaused = isConflictPaused
+        let matches = sample?.currentID == config.sourceID
+        let unavailable = sample?.currentID.isEmpty == true || sample?.targetMissing == true
+        let maySwitch = !matches && !unavailable && sample?.secureInput != true
+        let needsPID = config.enabled && (automaticGuard.hasHistory || maySwitch)
         automaticGuard.updateContext(target: config.sourceID, enabled: config.enabled,
-                                     appPID: dependencies.frontmostPID())
+                                     appPID: needsPID ? dependencies.frontmostPID() : nil)
         if !force && !config.enabled {
-            if let active, !active.force { cancelActive?() }
+            cancelRequests { !$0.force }
             finish?(.success)
             return
         }
         guard let target = config.sourceID, !target.isEmpty else {
             dependencies.recordDiagnostics(DiagnosticSwitch(automatic: !force, outcome: .missingSource))
             finish?(.missingSource)
+            return
+        }
+        // A passive check often has nothing to do. Avoid manufacturing a
+        // request and re-reading the same state through completion callbacks.
+        if let sample, active == nil, completionDepth == 0, !maySwitch || isConflictPaused {
+            automaticGuard.observeCurrent(matchesTarget: matches, at: dependencies.uptime())
+            if wasPaused != isConflictPaused { onUpdate?() }
+            guard !isConflictPaused else { return }
+            let outcome: SwitchOutcome
+            if sample.secureInput { outcome = .secureInput }
+            else if sample.targetMissing { outcome = .missingSource }
+            else if matches { outcome = .success }
+            else { return }
+            dependencies.recordDiagnostics(DiagnosticSwitch(automatic: true, outcome: outcome))
+            onAutomaticOutcome?(outcome)
             return
         }
         let request = Request(target: target, force: force, finish: finish)
@@ -299,7 +303,7 @@ final class Enforcer: NSObject {
             // Finish callbacks may enqueue an even newer choice. Publish this request first,
             // then only cancel for it if that callback has not already replaced it.
             displaced?.finish?(.busy)
-            if pending?.token == request.token, let active, active.target != target { cancelActive?() }
+            if pending?.token == request.token, let active, active.target != target { cancelCurrent() }
             return
         }
         execute(request)
@@ -313,7 +317,8 @@ final class Enforcer: NSObject {
             return
         }
         if request.force { automaticGuard.reset() }
-        let currentMatches = dependencies.currentID() == request.target
+        let currentID = dependencies.currentID()
+        let currentMatches = currentID == request.target
         automaticGuard.observeCurrent(matchesTarget: currentMatches, at: dependencies.uptime())
         if !request.force && isConflictPaused {
             complete(request, .busy)
@@ -321,6 +326,10 @@ final class Enforcer: NSObject {
         }
         guard !dependencies.secureInput() else {
             complete(request, .secureInput)
+            return
+        }
+        guard FocusHelper.canSelect(currentID: currentID, automatic: !request.force) else {
+            complete(request, .busy)
             return
         }
         guard !currentMatches else {
@@ -337,6 +346,24 @@ final class Enforcer: NSObject {
                 return
             }
         }
+        // Lookup may block on an input method. Recheck immediately before
+        // committing the change, including after a queued request resumes.
+        guard !activeCancelled, FocusHelper.requestIsCurrent(id: target.id, automatic: !request.force,
+                                                            config: dependencies.config()) else {
+            complete(request, .busy)
+            return
+        }
+        guard !dependencies.secureInput() else {
+            complete(request, .secureInput)
+            return
+        }
+        if !request.force {
+            let latestID = dependencies.currentID()
+            guard !latestID.isEmpty, latestID != request.target else {
+                complete(request, latestID.isEmpty ? .busy : .success)
+                return
+            }
+        }
         guard request.force || automaticGuard.permitsAttempt(at: dependencies.uptime()) else {
             complete(request, .busy)
             return
@@ -348,7 +375,10 @@ final class Enforcer: NSObject {
                 let cancellation = try dependencies.launchFocus(target.id, !request.force) { [weak self] result in
                     self?.helperFinished(request, result: result)
                 }
-                if active?.token == request.token { cancelActive = cancellation }
+                if active?.token == request.token {
+                    cancelActive = cancellation
+                    if activeCancelled { cancellation() }
+                }
                 onUpdate?()
             } catch {
                 complete(request, .failed(L10n.format("enf.focus", error.localizedDescription)), reason: .launchFailed)
@@ -367,8 +397,8 @@ final class Enforcer: NSObject {
 
     private func helperFinished(_ request: Request, result: FocusProcessResult) {
         guard active?.token == request.token else { return }
-        guard cancelledManualToken != request.token else {
-            complete(request, .busy)
+        guard !activeCancelled else {
+            complete(request, .busy, reason: .helperCancelled)
             return
         }
         let config = dependencies.config()
@@ -397,7 +427,7 @@ final class Enforcer: NSObject {
         completionDepth += 1
         active = nil
         cancelActive = nil
-        cancelledManualToken = nil
+        activeCancelled = false
         onUpdate?()
         dependencies.recordDiagnostics(DiagnosticSwitch(automatic: !request.force, outcome: outcome,
                                                         reason: reason, statusCode: statusCode))

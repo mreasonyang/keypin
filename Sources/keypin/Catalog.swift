@@ -62,11 +62,21 @@ enum Catalog {
     }
 
     static func choices() -> [InputChoice] {
-        selectable().map { InputChoice(id: $0.id, name: $0.name) }
+        var seen: Set<String> = []
+        return selectable().compactMap { source in
+            let id = source.id
+            guard !id.isEmpty, seen.insert(id).inserted else { return nil }
+            return InputChoice(id: id, name: source.name)
+        }
     }
 
-    static func current() -> Source {
-        Source(ref: TISCopyCurrentKeyboardInputSource().takeRetainedValue())
+    static func current() -> InputChoice {
+        // During a session transition TIS may temporarily have no selection.
+        guard let ref = TISCopyCurrentKeyboardInputSource()?.takeRetainedValue() else {
+            return InputChoice(id: "", name: "")
+        }
+        let source = Source(ref: ref)
+        return InputChoice(id: source.id, name: source.name)
     }
 
     static func icon(for id: String) -> NSImage? {
@@ -78,6 +88,6 @@ enum Catalog {
         guard let list = TISCreateInputSourceList(filter, false)?.takeRetainedValue() as? [TISInputSource] else {
             return nil
         }
-        return list.map(Source.init).first { $0.enabled && $0.selectable && $0.category == (kTISCategoryKeyboardInputSource as String) && $0.id == id }
+        return list.lazy.map(Source.init).first { $0.enabled && $0.selectable && $0.category == (kTISCategoryKeyboardInputSource as String) && $0.id == id }
     }
 }

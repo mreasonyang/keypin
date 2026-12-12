@@ -32,6 +32,23 @@ final class DiagnosticsTests: XCTestCase {
         XCTAssertEqual(h.events.count, 2)
     }
 
+    func testQuietObservationsSkipClockAndPreferenceReadsUntilStateChanges() {
+        var preferences = 0
+        var clock = 0
+        var events = [DiagnosticEvent.Kind]()
+        let recorder = RuntimeDiagnostics(write: { events.append($0.event) },
+            uptime: { clock += 1; return 100 },
+            includeApplicationMetadata: { preferences += 1; return false })
+        recorder.observe(snapshot())
+        let initial = (preferences, clock)
+        for _ in 0..<10_000 { recorder.observe(snapshot()) }
+        XCTAssertEqual(preferences, initial.0)
+        XCTAssertEqual(clock, initial.1)
+        recorder.observe(snapshot(state: .waiting))
+        XCTAssertEqual(events, [.sessionStarted, .runtimeChanged, .runtimeChanged])
+        XCTAssertGreaterThan(preferences, initial.0)
+    }
+
     func testDefaultPrivacyNeverCallsTheContextProviderDuringSecureInput() {
         let h = Harness()
         for index in 0..<200 {
@@ -167,6 +184,15 @@ final class DiagnosticsTests: XCTestCase {
         XCTAssertNil(DiagnosticApplication(pid: 1, bundleIdentifier: String(repeating: "a", count: 161)).bundleIdentifier)
     }
 
+    func testHistoricalIdentifiersUseTheSameValidationAsNewSamples() throws {
+        let decoder = JSONDecoder()
+        let rows = [#"{"pid":1,"bundleIdentifier":"Example app"}"#,
+                    #"{"pid":2,"bundleIdentifier":"example.app"}"#]
+        let applications = try rows.map { try decoder.decode(DiagnosticApplication.self, from: Data($0.utf8)) }
+        XCTAssertEqual(applications, [DiagnosticApplication(pid: 1),
+                                      DiagnosticApplication(pid: 2, bundleIdentifier: "example.app")])
+    }
+
     private func temporaryDirectory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("keypin-diagnostics-tests-\(UUID())")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -186,10 +212,19 @@ final class DiagnosticsTests: XCTestCase {
         let h = Harness(); h.includeMetadata = true; h.recorder.observe(snapshot(secure: true))
         var event = try XCTUnwrap(h.events.first { $0.context != nil })
         event.appVersion = "PRIVATE_VERSION_TEXT"; event.appBuild = "PRIVATE_BUILD_TEXT"
+        event.macOSVersion = String(repeating: "1", count: 33)
         store.append(event); store.flush()
         let written = try XCTUnwrap(records(at: store.directory.appendingPathComponent("diagnostics.jsonl")).first)
         XCTAssertNil(written.context); XCTAssertNil(written.ownerLookup)
         XCTAssertNil(written.appVersion); XCTAssertNil(written.appBuild)
+        XCTAssertNil(written.macOSVersion)
+        event.appVersion = "0.0.23"
+        event.appBuild = "24"
+        event.macOSVersion = "15.7.4"
+        let valid = event.sanitized(includeApplicationMetadata: false)
+        XCTAssertEqual(valid.appVersion, event.appVersion)
+        XCTAssertEqual(valid.appBuild, event.appBuild)
+        XCTAssertEqual(valid.macOSVersion, event.macOSVersion)
     }
 
     func testDisablingMetadataRemovesItFromExistingLogFiles() throws {
@@ -205,6 +240,122 @@ final class DiagnosticsTests: XCTestCase {
         XCTAssertNil(try records(at: current).first?.ownerLookup)
     }
 
+    func testQueuedRevocationSurvivesReenableAndOnlyScrubsThePriorRecords() throws {
+        let h = Harness()
+        h.includeMetadata = true
+        h.recorder.observe(snapshot(secure: true))
+        let event = try XCTUnwrap(h.events.first { $0.context != nil })
+        let entered = expectation(description: "First append waiting on disk")
+        let gate = DispatchSemaphore(value: 0)
+        var first = true
+        let store = DiagnosticLogStore(directory: try temporaryDirectory(), date: {
+            if first {
+                first = false
+                entered.fulfill()
+                _ = gate.wait(timeout: .now() + 5)
+            }
+            return event.timestamp
+        }, includeApplicationMetadata: { true })
+        store.append(event)
+        wait(for: [entered], timeout: 2)
+        // The user turned collection off and on again before the worker could run.
+        var cleaned = false
+        store.maintain(removingApplicationMetadata: true) { cleaned = $0 }
+        store.append(event)
+        gate.signal()
+        store.flush()
+        let written = try records(at: store.directory.appendingPathComponent("diagnostics.jsonl"))
+        XCTAssertTrue(cleaned)
+        XCTAssertEqual(written.count, 2)
+        XCTAssertNil(written.first?.context)
+        XCTAssertNil(written.first?.ownerLookup)
+        XCTAssertEqual(written.last?.context, event.context)
+    }
+
+    func testWriterHonorsTheEventConsentEvenAfterOptingIn() throws {
+        let store = DiagnosticLogStore(directory: try temporaryDirectory(), includeApplicationMetadata: { true })
+        let h = Harness()
+        h.includeMetadata = true
+        h.recorder.observe(snapshot(secure: true))
+        var event = try XCTUnwrap(h.events.first { $0.context != nil })
+        event.applicationMetadataEnabled = false
+        store.append(event)
+        store.flush()
+        let result = try XCTUnwrap(records(at: store.directory.appendingPathComponent("diagnostics.jsonl")).first)
+        XCTAssertNil(result.context)
+        XCTAssertNil(result.ownerLookup)
+        XCTAssertEqual(result.applicationMetadataEnabled, false)
+    }
+
+    func testMaintenanceChecksConsentOncePerPassAndRecognizesReplacementFiles() throws {
+        let directory = try temporaryDirectory()
+        let file = directory.appendingPathComponent("diagnostics.jsonl")
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let event = DiagnosticEvent(schemaVersion: 1, timestamp: now, sessionID: UUID(), processID: 1,
+                                    event: .runtimeChanged, applicationMetadataEnabled: false)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        var line = try encoder.encode(event)
+        line.append(10)
+        var data = Data()
+        for _ in 0..<512 { data.append(line) }
+        try data.write(to: file)
+        var reads = 0
+        let store = DiagnosticLogStore(directory: directory, date: { now },
+                                       includeApplicationMetadata: { reads += 1; return false })
+        _ = try store.prepareDirectory()
+        _ = try store.prepareDirectory()
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(try Data(contentsOf: file), data)
+
+        // A replacement can have the same byte count and modification date.
+        let modified = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        data[0] = 0
+        try data.write(to: file, options: .atomic)
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+        _ = try store.prepareDirectory()
+        XCTAssertEqual(try records(at: file).count, 511)
+    }
+
+    func testCachedFileRechecksPerRecordExpirationAndFutureCutoff() throws {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+        let store = DiagnosticLogStore(directory: try temporaryDirectory(), retentionSeconds: 60, date: { now })
+        for age in [40.0, 0] {
+            store.append(DiagnosticEvent(schemaVersion: 1, timestamp: now.addingTimeInterval(-age),
+                sessionID: UUID(), processID: 1, event: .runtimeChanged))
+        }
+        store.flush()
+        let current = store.directory.appendingPathComponent("diagnostics.jsonl")
+        _ = try store.prepareDirectory()
+        XCTAssertEqual(try records(at: current).count, 2)
+        now.addTimeInterval(21)
+        _ = try store.prepareDirectory()
+        XCTAssertEqual(try records(at: current).count, 1)
+        now.addTimeInterval(-330)
+        _ = try store.prepareDirectory()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: current.path))
+    }
+
+    func testAsyncFolderPreparationCompletesOnMainForBothResults() throws {
+        let directory = try temporaryDirectory()
+        let blocked = directory.appendingPathComponent("regular-file")
+        try Data().write(to: blocked)
+        let success = expectation(description: "Directory available")
+        let failure = expectation(description: "Folder error delivered")
+        DiagnosticLogStore(directory: directory).prepareDirectory { result in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertEqual(try? result.get(), directory)
+            success.fulfill()
+        }
+        DiagnosticLogStore(directory: blocked).prepareDirectory { result in
+            XCTAssertTrue(Thread.isMainThread)
+            XCTAssertNil(try? result.get())
+            failure.fulfill()
+        }
+        wait(for: [success, failure], timeout: 5)
+    }
+
     func testCleanupFailureIsReportedInsteadOfClaimingOldIdentifiersWereRemoved() throws {
         let store = DiagnosticLogStore(directory: try temporaryDirectory().appendingPathComponent("logs"))
         let directory = try store.prepareDirectory()
@@ -213,6 +364,28 @@ final class DiagnosticsTests: XCTestCase {
         var succeeded: Bool?
         store.maintain { succeeded = $0 }; store.flush()
         XCTAssertEqual(succeeded, false)
+    }
+
+    func testFailedCleanupStillRedactsOtherReadableArchives() throws {
+        let directory = try temporaryDirectory()
+        try FileManager.default.createDirectory(at: directory.appendingPathComponent("diagnostics.jsonl"),
+                                                withIntermediateDirectories: false)
+        let archive = directory.appendingPathComponent("diagnostics.1.jsonl")
+        let h = Harness()
+        h.includeMetadata = true
+        h.recorder.observe(snapshot(secure: true))
+        let event = try XCTUnwrap(h.events.first { $0.context != nil })
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try encoder.encode(event).write(to: archive)
+        let store = DiagnosticLogStore(directory: directory)
+        var cleaned: Bool?
+        store.maintain { cleaned = $0 }
+        store.flush()
+        XCTAssertEqual(cleaned, false)
+        let retained = try XCTUnwrap(records(at: archive).first)
+        XCTAssertNil(retained.context)
+        XCTAssertNil(retained.ownerLookup)
     }
 
     func testRetentionRemovesOldRecordsWithinAnOtherwiseFreshFileAndAllArchives() throws {

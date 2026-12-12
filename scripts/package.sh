@@ -66,6 +66,9 @@ trap 'exit 129' HUP
 
 mkdir -p "$staged_app/Contents/MacOS" "$staged_app/Contents/Resources" "$staged_app/Contents/Frameworks"
 cp "$binary" "$staged_app/Contents/MacOS/keypin"
+# Strip only the staged release copy, before signing. SwiftPM retains the
+# original binary and its matching dSYM for debugging and symbolication.
+xcrun strip -S -x "$staged_app/Contents/MacOS/keypin"
 cp "$root/packaging/Info.plist" "$staged_app/Contents/Info.plist"
 python3 "$root/scripts/configure-bundle.py" "$staged_app/Contents/Info.plist" "$mode"
 cp "$root/LICENSE" "$staged_app/Contents/Resources/LICENSE"

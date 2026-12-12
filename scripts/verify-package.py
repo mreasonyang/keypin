@@ -67,9 +67,8 @@ linked = subprocess.check_output(["otool", "-L", str(binary)], text=True)
 assert "@rpath/Sparkle.framework/" in linked, "Binary does not link Sparkle via @rpath"
 loads = subprocess.check_output(["otool", "-l", str(binary)], text=True)
 assert any(f"path {path} (offset" in loads for path in ("@executable_path/../Frameworks", "@loader_path/../Frameworks")), "Missing embedded-framework rpath"
-helper_loads = subprocess.check_output(["otool", "-l", str(helper_binary)], text=True)
-assert "path @executable_path/../../../../Frameworks (offset" in helper_loads, "Missing focus-helper framework rpath"
-helper_linked = subprocess.check_output(["otool", "-L", str(helper_binary)], text=True)
-assert "@rpath/Sparkle.framework/" in helper_linked
+helper_linked = subprocess.check_output(["otool", "-arch", "all", "-L", str(helper_binary)], text=True)
+assert "Sparkle.framework/" not in helper_linked, "Focus helper must not load the application updater"
+assert "SwiftUI.framework/" not in helper_linked, "Focus helper must not load the application interface"
 subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
 print(f"PASS: {app.name} {info['CFBundleShortVersionString']} ({info['CFBundleVersion']}), embedded Sparkle, separate focus helper and signature")

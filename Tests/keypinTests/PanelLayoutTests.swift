@@ -43,6 +43,20 @@ final class PanelLayoutTests: XCTestCase {
     }
 
     @MainActor
+    func testMenuContentIgnoresLocalPreferencesAndDraftsButTracksStatusAndVersion() async {
+        let model = model()
+        let content = StatusItemContent(model: model, update: nil)
+        model.setupKeepEnabled.toggle()
+        model.setupSourceID = "layout.1"
+        model.loginBusy = true
+        XCTAssertEqual(StatusItemContent(model: model, update: nil), content)
+        XCTAssertNotEqual(StatusItemContent(model: model, update: "2"), content)
+        model.loginBusy = false
+        model.pauseKeeping()
+        XCTAssertNotEqual(StatusItemContent(model: model, update: nil), content)
+    }
+
+    @MainActor
     func testShortListUsesLessSpaceThanLongListAndLongListHeightPlateaus() async {
         let shortModel = model(sourceCount: 2)
         let short = fittingSize(Panel(model: shortModel, inWindow: true))

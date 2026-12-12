@@ -34,6 +34,12 @@ struct DiagnosticApplication: Codable, Equatable {
         }
     }
 
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(pid: try values.decode(Int32.self, forKey: .pid),
+                  bundleIdentifier: try values.decodeIfPresent(String.self, forKey: .bundleIdentifier))
+    }
+
     static func running(_ app: NSRunningApplication?) -> Self? {
         app.map { Self(pid: $0.processIdentifier, bundleIdentifier: $0.bundleIdentifier) }
     }
@@ -133,18 +139,25 @@ struct DiagnosticEvent: Codable {
     /// Defense in depth at the write boundary, also used when cleaning older records.
     func sanitized(includeApplicationMetadata: Bool) -> Self {
         var record = self
-        if !includeApplicationMetadata { record.context = nil; record.ownerLookup = nil }
-        for key in [\Self.appVersion, \Self.appBuild, \Self.macOSVersion] {
-            record[keyPath: key] = record[keyPath: key].flatMap { value in
-                guard !value.isEmpty, value.utf8.count <= 32,
-                      value.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }) else { return nil }
-                return value
-            }
+        if !includeApplicationMetadata || applicationMetadataEnabled != true {
+            record.context = nil
+            record.ownerLookup = nil
         }
+        // Nearly all events omit these fields. Avoid allocating and updating
+        // three writable key paths per line during the first retention scan.
+        record.appVersion = Self.version(appVersion)
+        record.appBuild = Self.version(appBuild)
+        record.macOSVersion = Self.version(macOSVersion)
         record.suppressedEventCounts = record.suppressedEventCounts?.filter {
             Kind(rawValue: $0.key) != nil && $0.value > 0 && $0.value <= 1_000_000
         }
         return record
+    }
+
+    private static func version(_ value: String?) -> String? {
+        guard let value, !value.isEmpty, value.utf8.count <= 32,
+              value.utf8.allSatisfy({ (48...57).contains($0) || $0 == 46 }) else { return nil }
+        return value
     }
 }
 
@@ -184,6 +197,8 @@ final class RuntimeDiagnostics {
     func observe(_ snapshot: DiagnosticSnapshot) {
         lock.lock(); defer { lock.unlock() }
         guard !finished else { return }
+        // In the ordinary steady state no episode or pending summary needs a clock.
+        if snapshot == previous, !snapshot.secureInput, suppressionStarted == nil { return }
         let now = uptime()
         if !started {
             started = true
@@ -194,9 +209,9 @@ final class RuntimeDiagnostics {
             event.macOSVersion = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
             emit(event)
         }
-        let metadataEnabled = includeApplicationMetadata()
-        if !metadataEnabled { previousContext = nil; nextContextSample = 0 }
         if snapshot.secureInput {
+            let metadataEnabled = includeApplicationMetadata()
+            if !metadataEnabled { previousContext = nil; nextContextSample = 0 }
             var currentContext = previousContext
             if metadataEnabled && (secureStart == nil || now >= nextContextSample) {
                 currentContext = context(); nextContextSample = now + 2
@@ -263,8 +278,7 @@ final class RuntimeDiagnostics {
 
     private func make(_ kind: DiagnosticEvent.Kind, snapshot: DiagnosticSnapshot?) -> DiagnosticEvent {
         DiagnosticEvent(schemaVersion: 1, timestamp: date(), sessionID: sessionID,
-                        processID: getpid(), event: kind, snapshot: snapshot,
-                        applicationMetadataEnabled: includeApplicationMetadata())
+                        processID: getpid(), event: kind, snapshot: snapshot)
     }
 
     private func secureEvent(_ kind: DiagnosticEvent.Kind, snapshot: DiagnosticSnapshot?, now: TimeInterval,
@@ -293,7 +307,11 @@ final class RuntimeDiagnostics {
             return
         }
         emittedAt.append(now)
-        write(event.sanitized(includeApplicationMetadata: includeApplicationMetadata()))
+        // Sample once after rate limiting. The disk writer checks again when its queue drains.
+        var record = event
+        let enabled = includeApplicationMetadata()
+        record.applicationMetadataEnabled = enabled
+        write(record.sanitized(includeApplicationMetadata: enabled))
     }
 
     private func flushSuppressionIfDue(now: TimeInterval) {
@@ -314,16 +332,53 @@ final class DiagnosticLogStore {
         includeApplicationMetadata: { DiagnosticPreferences.includeApplicationMetadata })
     let directory: URL
     private let maximumFileBytes: Int
-    private let queue = DispatchQueue(label: "app.keypin.diagnostics", qos: .utility)
+    private let queue = DispatchQueue(label: "app.keypin.diagnostics", qos: .utility, autoreleaseFrequency: .workItem)
     private let fileManager = FileManager.default
     private let date: () -> Date
     private let includeApplicationMetadata: () -> Bool
     private let retentionSeconds: TimeInterval
     private let pendingSlots = DispatchSemaphore(value: 64)
+    // The queue owns both codecs and at most three summaries. No records,
+    // application identifiers or file descriptors are retained between jobs.
+    private let encoder: JSONEncoder = {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return encoder
+    }()
+    private let decoder: JSONDecoder = {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
+    }()
+    private var summaries: [Int: FileSummary] = [:]
     private var nextMaintenance = Date.distantPast
     private var maintenanceTimer: DispatchSourceTimer?
     private var reportedFailure = false
     private let logger = Logger(subsystem: "app.keypin", category: "diagnostics")
+
+    private struct FileSummary {
+        var info: stat
+        var oldest = Date.distantFuture
+        var newest = Date.distantPast
+        var hasContext = false
+
+        mutating func include(_ event: DiagnosticEvent) {
+            // Match the whole-second timestamps actually written by JSONEncoder.
+            let time = Date(timeIntervalSince1970: floor(event.timestamp.timeIntervalSince1970))
+            oldest = min(oldest, time)
+            newest = max(newest, time)
+            hasContext = hasContext || event.context != nil || event.ownerLookup != nil
+        }
+
+        func matches(_ current: stat) -> Bool {
+            info.st_dev == current.st_dev && info.st_ino == current.st_ino && info.st_size == current.st_size
+                && info.st_mtimespec.tv_sec == current.st_mtimespec.tv_sec
+                && info.st_mtimespec.tv_nsec == current.st_mtimespec.tv_nsec
+                && info.st_ctimespec.tv_sec == current.st_ctimespec.tv_sec
+                && info.st_ctimespec.tv_nsec == current.st_ctimespec.tv_nsec
+        }
+    }
 
     init(directory: URL, maximumFileBytes: Int = 512 * 1_024,
          retentionSeconds: TimeInterval = 7 * 24 * 60 * 60,
@@ -337,7 +392,7 @@ final class DiagnosticLogStore {
     deinit { maintenanceTimer?.cancel() }
 
     func append(_ event: DiagnosticEvent) {
-        guard pendingSlots.wait(timeout: .now()) == .success else { return }
+        guard event.schemaVersion == 1, pendingSlots.wait(timeout: .now()) == .success else { return }
         queue.async { [self] in
             defer { pendingSlots.signal() }
             do {
@@ -345,15 +400,14 @@ final class DiagnosticLogStore {
                 guard event.timestamp >= now.addingTimeInterval(-retentionSeconds),
                       event.timestamp <= now.addingTimeInterval(300) else { return }
                 try ensureDirectory()
-                try pruneExpired(force: false)
+                if now >= nextMaintenance { try pruneExpired(now: now) }
                 startMaintenanceTimer()
-                let encoder = JSONEncoder()
-                encoder.dateEncodingStrategy = .iso8601
-                encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-                var line = try encoder.encode(event.sanitized(includeApplicationMetadata: includeApplicationMetadata()))
+                let record = event.sanitized(includeApplicationMetadata:
+                    event.applicationMetadataEnabled == true && includeApplicationMetadata())
+                var line = try encoder.encode(record)
                 line.append(10)
                 guard line.count <= maximumFileBytes else { throw CocoaError(.fileWriteOutOfSpace) }
-                try write(line)
+                try write(line, record: record)
                 reportedFailure = false
             } catch {
                 if !reportedFailure { logger.error("Diagnostic log unavailable; input switching continues.") }
@@ -365,18 +419,33 @@ final class DiagnosticLogStore {
     func flush() { queue.sync {} }
 
     func prepareDirectory() throws -> URL {
-        try queue.sync {
-            try ensureDirectory(); try pruneExpired(force: true); startMaintenanceTimer()
-            return directory
+        try queue.sync { try prepareOnQueue() }
+    }
+
+    /// Opening the folder from Settings must not block the main thread on a cold scan.
+    func prepareDirectory(completion: @escaping (Result<URL, Error>) -> Void) {
+        queue.async { [self] in
+            let result = Result { try prepareOnQueue() }
+            DispatchQueue.main.async { completion(result) }
         }
     }
 
+    private func prepareOnQueue() throws -> URL {
+        try ensureDirectory()
+        try pruneExpired(now: date())
+        startMaintenanceTimer()
+        return directory
+    }
+
     /// Also strips previously recorded app identifiers when the privacy option is turned off.
-    func maintain(completion: @escaping (Bool) -> Void = { _ in }) {
+    func maintain(removingApplicationMetadata: Bool = false, completion: @escaping (Bool) -> Void = { _ in }) {
+        // Carry revocation across the queue even if the user opts back in before we get there.
+        let redact = removingApplicationMetadata || !includeApplicationMetadata()
         queue.async { [self] in
-            guard fileManager.fileExists(atPath: directory.path) else { completion(true); return }
-            do { try ensureDirectory(); try pruneExpired(force: true); completion(true) }
-            catch {
+            do {
+                if try ensureDirectory(create: false) { try pruneExpired(now: date(), redact: redact) }
+                completion(true)
+            } catch {
                 logger.error("Diagnostic cleanup incomplete; existing records may remain.")
                 completion(false)
             }
@@ -389,103 +458,136 @@ final class DiagnosticLogStore {
         timer.schedule(deadline: .now() + 3_600, repeating: 3_600, leeway: .seconds(30))
         timer.setEventHandler { [weak self] in
             guard let self else { return }
-            do { try self.ensureDirectory(); try self.pruneExpired(force: true) }
+            do { if try self.ensureDirectory(create: false) { try self.pruneExpired(now: self.date()) } }
             catch { /* Keep enforcement independent from storage. */ }
         }
         maintenanceTimer = timer
         timer.resume()
     }
 
-    private func pruneExpired(force: Bool) throws {
-        let now = date()
-        guard force || now >= nextMaintenance else { return }
-        let cutoff = now.addingTimeInterval(-retentionSeconds)
-        let decoder = JSONDecoder(); decoder.dateDecodingStrategy = .iso8601
-        let encoder = JSONEncoder(); encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    private func pruneExpired(now: Date, redact: Bool = false) throws {
+        let keepMetadata = !redact && includeApplicationMetadata()
+        let dates = now.addingTimeInterval(-retentionSeconds)...now.addingTimeInterval(300)
+        var failure: Error?
         for index in 0...2 {
-            let path = url(index)
-            let fd = Darwin.open(path.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            if fd < 0 && errno == ENOENT { continue }
-            guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
-            var info = stat()
-            guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-                  info.st_uid == getuid(), info.st_nlink == 1,
-                  info.st_size <= Int64(maximumFileBytes), fchmod(fd, 0o600) == 0 else {
-                Darwin.close(fd); throw CocoaError(.fileReadNoPermission)
+            do { try pruneFile(index, keeping: dates, keepMetadata: keepMetadata) }
+            catch {
+                // An unreadable file must not prevent revocation on the other two.
+                summaries[index] = nil
+                failure = error
             }
-            var data = Data()
-            var buffer = [UInt8](repeating: 0, count: 8_192)
-            while true {
-                let count = Darwin.read(fd, &buffer, buffer.count)
-                if count < 0 && errno == EINTR { continue }
-                if count < 0 { Darwin.close(fd); throw CocoaError(.fileReadUnknown) }
-                if count == 0 { break }
-                data.append(contentsOf: buffer.prefix(count))
-                if data.count > maximumFileBytes { Darwin.close(fd); throw CocoaError(.fileReadTooLarge) }
-            }
-            Darwin.close(fd)
-            var retained = Data()
-            for line in data.split(separator: 10) {
-                guard let event = try? decoder.decode(DiagnosticEvent.self, from: Data(line)),
-                      event.schemaVersion == 1, event.timestamp >= cutoff,
-                      event.timestamp <= now.addingTimeInterval(300) else { continue }
-                retained.append(try encoder.encode(event.sanitized(includeApplicationMetadata: includeApplicationMetadata())))
-                retained.append(10)
-            }
-            if retained.isEmpty { try fileManager.removeItem(at: path) }
-            else if retained != data { try replace(retained, at: path) }
         }
+        if let failure { throw failure }
         nextMaintenance = now.addingTimeInterval(3_600)
     }
 
-    private func replace(_ data: Data, at destination: URL) throws {
+    private func pruneFile(_ index: Int, keeping dates: ClosedRange<Date>, keepMetadata: Bool) throws {
+        let path = url(index)
+        let fd = Darwin.open(path.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if fd < 0 && errno == ENOENT { summaries[index] = nil; return }
+        guard fd >= 0 else { throw CocoaError(.fileReadNoPermission) }
+        defer { Darwin.close(fd) }
+        let info = try checkedFile(fd)
+        guard info.st_size <= Int64(maximumFileBytes) else { throw CocoaError(.fileReadTooLarge) }
+        if let summary = summaries[index], summary.matches(info),
+           dates.contains(summary.oldest), dates.contains(summary.newest),
+           keepMetadata || !summary.hasContext { return }
+
+        var data = Data(count: Int(info.st_size))
+        try data.withUnsafeMutableBytes { bytes in
+            guard let start = bytes.baseAddress else { return }
+            var offset = 0
+            while offset < bytes.count {
+                let count = Darwin.read(fd, start.advanced(by: offset), bytes.count - offset)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { throw CocoaError(.fileReadUnknown) }
+                offset += count
+            }
+        }
+        var summary = FileSummary(info: info)
+        var retained = Data(capacity: data.count)
+        var start = data.startIndex
+        while start < data.endIndex {
+            let end = data[start...].firstIndex(of: 10) ?? data.endIndex
+            let line = data[start..<end]
+            start = end + 1
+            guard let event = try? decoder.decode(DiagnosticEvent.self, from: line),
+                  event.schemaVersion == 1, dates.contains(event.timestamp) else { continue }
+            let record = event.sanitized(includeApplicationMetadata: keepMetadata)
+            let encoded = try encoder.encode(record)
+            guard retained.count + encoded.count + 1 <= maximumFileBytes else { continue }
+            retained.append(encoded)
+            retained.append(10)
+            summary.include(record)
+        }
+        // Only trust a summary if the file remained unchanged while being read.
+        guard summary.matches(try checkedFile(fd)) else { throw CocoaError(.fileReadUnknown) }
+        if retained.isEmpty {
+            try fileManager.removeItem(at: path)
+            summaries[index] = nil
+        } else {
+            if retained != data { summary.info = try replace(retained, at: path) }
+            summaries[index] = summary
+        }
+    }
+
+    private func replace(_ data: Data, at destination: URL) throws -> stat {
         let temporary = directory.appendingPathComponent(".maintenance-\(UUID().uuidString)")
         let fd = Darwin.open(temporary.path, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
         defer { Darwin.close(fd); _ = Darwin.unlink(temporary.path) }
         try writeBytes(data, to: fd)
         guard Darwin.rename(temporary.path, destination.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        return try checkedFile(fd)
     }
 
     private func url(_ index: Int = 0) -> URL {
         directory.appendingPathComponent(index == 0 ? "diagnostics.jsonl" : "diagnostics.\(index).jsonl")
     }
 
-    private func ensureDirectory() throws {
-        if !fileManager.fileExists(atPath: directory.path) {
+    @discardableResult
+    private func ensureDirectory(create: Bool = true) throws -> Bool {
+        var info = stat()
+        if lstat(directory.path, &info) != 0 {
+            guard errno == ENOENT else { throw CocoaError(.fileWriteNoPermission) }
+            guard create else { return false }
             try fileManager.createDirectory(at: directory, withIntermediateDirectories: true,
                                             attributes: [.posixPermissions: 0o700])
+            guard lstat(directory.path, &info) == 0 else { throw CocoaError(.fileWriteNoPermission) }
         }
-        var info = stat()
-        guard lstat(directory.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR,
-              info.st_uid == getuid(), chmod(directory.path, 0o700) == 0 else { throw CocoaError(.fileWriteNoPermission) }
+        guard (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid(),
+              info.st_mode & 0o7777 == 0o700 || chmod(directory.path, 0o700) == 0 else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        return true
     }
 
-    private func openCurrent() throws -> Int32 {
-        let fd = Darwin.open(url().path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
-        guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+    private func checkedFile(_ fd: Int32) throws -> stat {
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-              info.st_uid == getuid(), info.st_nlink == 1, fchmod(fd, 0o600) == 0 else {
-            Darwin.close(fd); throw CocoaError(.fileWriteNoPermission)
+              info.st_uid == getuid(), info.st_nlink == 1 else { throw CocoaError(.fileReadNoPermission) }
+        if info.st_mode & 0o7777 != 0o600 {
+            guard fchmod(fd, 0o600) == 0, fstat(fd, &info) == 0 else { throw CocoaError(.fileWriteNoPermission) }
         }
-        return fd
+        return info
     }
 
-    private func write(_ line: Data) throws {
-        try ensureDirectory()
-        var fd = try openCurrent()
+    private func openCurrent() throws -> (Int32, stat) {
+        let fd = Darwin.open(url().path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0o600)
+        guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+        do { return (fd, try checkedFile(fd)) }
+        catch { Darwin.close(fd); throw error }
+    }
+
+    private func write(_ line: Data, record: DiagnosticEvent) throws {
+        var (fd, info) = try openCurrent()
         defer { if fd >= 0 { Darwin.close(fd) } }
-        var info = stat()
-        guard fstat(fd, &info) == 0 else { throw CocoaError(.fileReadUnknown) }
         if info.st_size + Int64(line.count) > Int64(maximumFileBytes) {
             Darwin.close(fd); fd = -1
             try rotate()
-            fd = try openCurrent()
+            (fd, info) = try openCurrent()
         }
-        let originalSize = lseek(fd, 0, SEEK_END)
-        guard originalSize >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        let originalSize = info.st_size
         do {
             try writeBytes(line, to: fd)
         } catch {
@@ -493,6 +595,13 @@ final class DiagnosticLogStore {
             _ = ftruncate(fd, originalSize)
             throw error
         }
+        // Only extend an already validated prefix or a newly created empty file.
+        guard var summary = originalSize == 0 ? FileSummary(info: info) : summaries[0],
+              summary.matches(info), fstat(fd, &info) == 0,
+              info.st_size == originalSize + Int64(line.count) else { summaries[0] = nil; return }
+        summary.info = info
+        summary.include(record)
+        summaries[0] = summary
     }
 
     private func writeBytes(_ data: Data, to fd: Int32) throws {
@@ -509,6 +618,7 @@ final class DiagnosticLogStore {
     }
 
     private func rotate() throws {
+        summaries.removeAll(keepingCapacity: true)
         // Never follow a link or replace an unexpected object during rotation.
         for index in 0...2 {
             var info = stat()

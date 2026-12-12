@@ -4,12 +4,16 @@ import Combine
 import SwiftUI
 
 @MainActor
-final class AppController: NSObject, NSApplicationDelegate {
+final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     static let shared = AppController()
 
     private var statusItem: NSStatusItem?
-    private let popover = NSPopover()
+    private lazy var popover = NSPopover()
+    private var showingPopover = false
     private var panelWindow: NSWindow?
+    private var lastWindowTopLeft: NSPoint?
+    private var refreshScheduled = false
+    private var renderedStatus: StatusItemContent?
     private let instanceLock = InstanceLock()
     var previewUpdates: UpdateViewModel?
     private lazy var updates = previewUpdates ?? UpdateViewModel(
@@ -46,6 +50,17 @@ final class AppController: NSObject, NSApplicationDelegate {
         guard model.isPreview else { return nil }
         return previewPopover ? popover.contentViewController?.view : panelWindow?.contentView
     }
+
+    func closePreview() {
+        guard model.isPreview, previewInBackground else { return }
+        if previewPopover { popover.performClose(nil) }
+        else { panelWindow?.close() }
+    }
+
+    func reopenPreview() {
+        guard model.isPreview, previewInBackground else { return }
+        if previewPopover { togglePopover() } else { showWindow() }
+    }
     #endif
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -56,11 +71,6 @@ final class AppController: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
-        if let iconURL = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
-           let icon = NSImage(contentsOf: iconURL) {
-            icon.size = NSSize(width: 128, height: 128)
-            NSApp.applicationIconImage = icon
-        }
         guard adoptExistingInstance() == false else { return }
         if !model.isPreview, let executable = Bundle.main.executableURL {
             do { try Agent.migrateLoginItemAttribution(executable: executable) }
@@ -69,6 +79,9 @@ final class AppController: NSObject, NSApplicationDelegate {
         // Batch window checks don't need to insert an item into the user's menu bar.
         if !previewInBackground || previewPopover { configureStatusItem() }
         model.start()
+        model.objectWillChange.sink { [weak self] _ in
+            self?.scheduleStatusRefresh()
+        }.store(in: &cancellables)
         let openWindowOnLaunch = model.isPreview ? true : LaunchPresentation.recordLaunch(
             mode: launchMode, requiresAttention: model.showsOnboarding || model.configError,
             build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
@@ -79,10 +92,20 @@ final class AppController: NSObject, NSApplicationDelegate {
         model.$showsOnboarding.removeDuplicates().sink { [weak self] showing in
             self?.updates.startIfAllowed(onboardingComplete: !showing)
         }.store(in: &cancellables)
-        updates.objectWillChange.receive(on: RunLoop.main).sink { [weak self] _ in
-            self?.refreshStatusItem()
+        updates.objectWillChange.sink { [weak self] _ in
+            self?.scheduleStatusRefresh()
         }.store(in: &cancellables)
-        configureEditingMenu()
+        NotificationCenter.default.publisher(for: NSLocale.currentLocaleDidChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.model.language == nil else { return }
+                L10n.systemLanguageDidChange()
+                self.renderedStatus = nil
+                self.refreshEditingMenuTitles(force: true)
+                self.model.objectWillChange.send()
+                self.model.refresh()
+            }
+            .store(in: &cancellables)
         refreshStatusItem()
         if !model.isPreview { DistributedNotificationCenter.default().addObserver(
             self,
@@ -95,7 +118,8 @@ final class AppController: NSObject, NSApplicationDelegate {
             // Debug previews only: show the real menu-bar popover once the status item is placed.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.togglePopover() }
         } else if openWindowOnLaunch {
-            showWindow()
+            // start() supplied a fresh catalog and requested login state this turn.
+            showWindow(refresh: false)
         }
     }
 
@@ -118,6 +142,8 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func configurePopover() {
+        preparePanelResources()
+        popover.delegate = self
         let host = NSHostingController(rootView: Panel(model: model, updates: updates, page: initialPage,
                                                         maximumHeight: maximumPanelHeight, initialQuery: previewQuery,
                                                         initiallyExpanded: previewExpanded,
@@ -141,24 +167,40 @@ final class AppController: NSObject, NSApplicationDelegate {
         item.button?.target = self
         item.button?.action = #selector(togglePopover)
         statusItem = item
-        model.objectWillChange
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in
-                self?.refreshStatusItem()
-                self?.refreshEditingMenuTitles()
-                self?.panelWindow?.title = L10n.text("app.name")
-            }
-            .store(in: &cancellables)
         if !model.isPreview {
             DistributedNotificationCenter.default()
                 .publisher(for: Notification.Name(kTISNotifyEnabledKeyboardInputSourcesChanged as String))
-                .receive(on: RunLoop.main)
+                .debounce(for: .milliseconds(50), scheduler: RunLoop.main)
                 .sink { [weak self] _ in self?.model.refreshSourceArtwork() }
                 .store(in: &cancellables)
         }
     }
 
     private var cancellables = Set<AnyCancellable>()
+
+    /// A menu-bar launch doesn't need an editor, an app icon bitmap, or any SwiftUI views.
+    private func preparePanelResources() {
+        guard editingMenu == nil else { return }
+        if let url = Bundle.main.url(forResource: "AppIcon", withExtension: "icns"),
+           let icon = NSImage(contentsOf: url) {
+            icon.size = NSSize(width: 128, height: 128)
+            NSApp.applicationIconImage = icon
+        }
+        configureEditingMenu()
+    }
+
+    /// Published properties change one at a time. Present only their final
+    /// values once the current main-thread transaction has completed.
+    private func scheduleStatusRefresh() {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.refreshScheduled = false
+            self.refreshStatusItem()
+            self.refreshEditingMenuTitles()
+        }
+    }
 
     /// Accessory apps have no visible application menu, but AppKit still needs
     /// these key equivalents to send standard editing actions to the first responder.
@@ -203,19 +245,15 @@ final class AppController: NSObject, NSApplicationDelegate {
     }
 
     private func refreshStatusItem() {
-        statusItem?.button?.image = model.currentSourceIcon
-        statusItem?.button?.title = ""
-        statusItem?.button?.appearsDisabled = model.runtimeState == .paused
-        let status = L10n.format("app.tooltip", L10n.text(model.statusKey), model.menuSourceName)
-        let target = model.pinnedName.flatMap { name -> String? in
-            if !model.enabled { return L10n.format("ui.resume-source", name) }
-            return model.pinnedID == model.currentID ? nil : L10n.format("ui.pin-name", name)
-        }
-        let shortcut = model.canQuickToggle ? L10n.text(model.enabled ? "ui.quick-pause" : "ui.quick-resume") : nil
-        let updateNotice = updates.pendingUpdateVersion.map { L10n.format("about.update.reminder", $0) }
-        statusItem?.button?.toolTip = [status, target, shortcut, updateNotice].compactMap { $0 }.joined(separator: "\n")
-        statusItem?.button?.setAccessibilityLabel(L10n.text("app.name"))
-        statusItem?.button?.setAccessibilityValue(statusItem?.button?.toolTip)
+        guard let button = statusItem?.button else { return }
+        let content = StatusItemContent(model: model, update: updates.pendingUpdateVersion)
+        guard renderedStatus != content else { return }
+        if button.image !== model.currentSourceIcon { button.image = model.currentSourceIcon }
+        button.appearsDisabled = content.state == .paused
+        button.toolTip = content.toolTip
+        button.setAccessibilityLabel(L10n.text("app.name"))
+        button.setAccessibilityValue(button.toolTip)
+        renderedStatus = content
     }
 
     @objc private func openFromOutside() {
@@ -239,11 +277,18 @@ final class AppController: NSObject, NSApplicationDelegate {
         // 附属应用的弹出层如果不成为关键窗口，开关会画成灰色，看起来像关着。
         if !previewInBackground { activateApplication() }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        showingPopover = popover.isShown
+        if !showingPopover { popover.contentViewController = nil }
         if !previewInBackground { popover.contentViewController?.view.window?.makeKey() }
     }
 
-    func showWindow() {
+    func showWindow(refresh: Bool = true) {
+        if refresh {
+            model.refreshSourceArtwork()
+            model.refreshLogin()
+        }
         if panelWindow == nil {
+            preparePanelResources()
             let host = NSHostingController(rootView: Panel(model: model, updates: updates, inWindow: !previewCompact, page: initialPage,
                                                           maximumHeight: maximumPanelHeight, initialQuery: previewQuery,
                                                           initiallyExpanded: previewExpanded)
@@ -255,6 +300,7 @@ final class AppController: NSObject, NSApplicationDelegate {
             // Fit the window to the panel's ideal size and follow it when pages change.
             host.sizingOptions = [.minSize, .intrinsicContentSize, .maxSize]
             let window = NSWindow(contentViewController: host)
+            window.delegate = self
             window.title = L10n.text("app.name")
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
@@ -265,11 +311,14 @@ final class AppController: NSObject, NSApplicationDelegate {
             window.isReleasedWhenClosed = false
             window.backgroundColor = .windowBackgroundColor
             window.isOpaque = false
-            window.center()
+            if let lastWindowTopLeft {
+                window.setFrameTopLeftPoint(lastWindowTopLeft)
+                window.setFrame(window.constrainFrameRect(window.frame, to: window.screen), display: false)
+            } else {
+                window.center()
+            }
             panelWindow = window
         }
-        model.refreshSourceArtwork()
-        model.refreshLogin()
         if previewInBackground {
             // Batch snapshot/CI runs should leave the user's active window alone.
             panelWindow?.orderBack(nil)
@@ -279,9 +328,57 @@ final class AppController: NSObject, NSApplicationDelegate {
         panelWindow?.makeKeyAndOrderFront(nil)
     }
 
+    /// A closed panel must release its observation graph and search text.
+    /// The shared model continues to own the setup draft and running services.
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === panelWindow else { return }
+        lastWindowTopLeft = NSPoint(x: window.frame.minX, y: window.frame.maxY)
+        panelWindow = nil
+        window.delegate = nil
+        if !showingPopover { model.discardRowArtwork() }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        guard !popover.isShown else { return }
+        showingPopover = false
+        popover.contentViewController = nil
+        if panelWindow == nil { model.discardRowArtwork() }
+    }
+
     private func activateApplication() {
         if #available(macOS 14.0, *) { NSApp.activate() }
         else { NSApp.activate(ignoringOtherApps: true) }
     }
 
+}
+
+/// Login preferences, search, and setup drafts have no effect on menu-bar artwork.
+struct StatusItemContent: Equatable {
+    let state: RuntimeState
+    let source: String
+    private let image: ObjectIdentifier
+    private let language: String?
+    private let target: String?
+    private let enabled: Bool
+    private let quickToggle: Bool
+    private let update: String?
+
+    init(model: AppModel, update: String?) {
+        state = model.runtimeState
+        source = model.menuSourceName
+        image = ObjectIdentifier(model.currentSourceIcon)
+        language = model.language
+        target = model.enabled && model.pinnedID == model.currentID ? nil : model.pinnedName
+        enabled = model.enabled
+        quickToggle = model.canQuickToggle
+        self.update = update
+    }
+
+    var toolTip: String {
+        let status = L10n.format("app.tooltip", L10n.text(state.localizationKey), source)
+        let choice = target.map { L10n.format(enabled ? "ui.pin-name" : "ui.resume-source", $0) }
+        let shortcut = quickToggle ? L10n.text(enabled ? "ui.quick-pause" : "ui.quick-resume") : nil
+        let notice = update.map { L10n.format("about.update.reminder", $0) }
+        return [status, choice, shortcut, notice].compactMap { $0 }.joined(separator: "\n")
+    }
 }

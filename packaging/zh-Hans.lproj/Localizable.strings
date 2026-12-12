@@ -1,5 +1,6 @@
 "app.name" = "KeyPin";
 "ui.diagnostic-logs" = "打开诊断日志…";
+"ui.logs-retention" = "仅存于本机 · 最多 7 天 · 上限 1.5 MiB";
 "panel.diagnostic-metadata" = "记录应用标识";
 "warn.diagnostic-cleanup" = "已停止记录应用标识，但未能清除所有旧日志中的标识。分享日志前请检查日志文件夹。";
 "panel.diagnostic-metadata-help" = "默认关闭。开启后仅在安全输入期间记录应用 ID 和 PID。关闭后清除现有日志中的这些标识。";
@@ -74,6 +75,7 @@
 "ui.how-body" = "暂停时可自由切换，恢复后会切回上次选择。保存选择后，按住 ⌥ 点菜单栏图标也能暂停或恢复。安全输入期间会暂缓切换。";
 "ui.shortcut-toggle" = "主面板中暂停或恢复";
 "ui.shortcut-select" = "移动并确认选择";
+"ui.shortcut-clear" = "清除搜索或返回";
 "ui.target" = "所选输入法";
 "ui.current-badge" = "当前";
 "state.setup" = "尚未设置";
@@ -94,6 +96,7 @@
 
 "setup.progress" = "第 %d 步，共 2 步";
 "setup.choose-title" = "选择常用输入法";
+"setup.example-key" = "文";
 "setup.choose-body" = "切换 App 时，KeyPin 会自动切回你选的输入法。";
 "setup.keep" = "立即开始保持";
 "setup.keep-caption" = "现在切换到所选输入法，并在不同 App 间保持。";
@@ -129,6 +132,7 @@
 
 "ui.keep" = "自动保持输入法";
 "ui.keep-caption" = "切换 App 时自动切回所选输入法";
+"ui.active-source" = "正在保持 %@";
 "ui.pause" = "暂停保持，不切换输入法";
 "ui.resume" = "恢复自动保持";
 "ui.resume-source" = "已暂停 · 上次选择 %@";
@@ -139,6 +143,10 @@
 "ui.switching-to" = "正在切换到 %@";
 "ui.waiting-for" = "等待切回 %@";
 "ui.choose-hint" = "选择输入法即可切换并保持";
+"ui.switch-and-keep" = "切换并保持";
+"ui.pinned" = "已保持";
+"ui.pin-this" = "保持此输入法";
+"ui.select-source" = "选择此输入法";
 "ui.secure-resume" = "安全输入中，结束后自动恢复";
 "warn.missing-short" = "上次的输入法已移除，请重新选择";
 "ui.diagnostics" = "隐私与诊断";

@@ -38,19 +38,15 @@ struct AboutView: View {
                 .accessibilityIdentifier("update-result")
                 if model.state == .ready {
                     InsetDivider()
-                    SettingRow(icon: .check, title: L10n.text("about.automatic-checks")) {
-                        Toggle(L10n.text("about.automatic-checks"), isOn: Binding(
-                            get: { model.automaticallyChecksForUpdates }, set: model.setAutomaticallyChecksForUpdates))
-                            .panelSwitch()
-                            .accessibilityIdentifier("automatic-update-checks")
-                    }
+                    SettingSwitch(icon: .check, title: L10n.text("about.automatic-checks"),
+                                  id: "automatic-update-checks",
+                                  isOn: Binding(get: { model.automaticallyChecksForUpdates },
+                                                set: model.setAutomaticallyChecksForUpdates))
                     InsetDivider()
-                    SettingRow(icon: .download, title: L10n.text("about.automatic-downloads")) {
-                        Toggle(L10n.text("about.automatic-downloads"), isOn: Binding(
-                            get: { model.automaticallyDownloadsUpdates }, set: model.setAutomaticallyDownloadsUpdates))
-                            .panelSwitch()
-                            .accessibilityIdentifier("automatic-update-downloads")
-                    }
+                    SettingSwitch(icon: .download, title: L10n.text("about.automatic-downloads"),
+                                  id: "automatic-update-downloads",
+                                  isOn: Binding(get: { model.automaticallyDownloadsUpdates },
+                                                set: model.setAutomaticallyDownloadsUpdates))
                     .disabled(!model.automaticallyChecksForUpdates)
                     .foregroundStyle(model.automaticallyChecksForUpdates ? Color.primary : .secondary)
                 }

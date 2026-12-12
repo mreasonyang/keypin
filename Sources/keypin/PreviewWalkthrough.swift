@@ -64,10 +64,86 @@ struct PreviewWalkthrough {
         print("Shortcut \(code) flags \(modifiers.rawValue)")
     }
 
+    private func reopen() async throws {
+        let released = { [weak previous = controller.previewContentView] in previous == nil }
+        guard !released() else { throw Failure("No presentation to close") }
+        controller.closePreview()
+        try await expect("Closed presentation retained its content") {
+            controller.previewContentView == nil && released()
+        }
+        controller.reopenPreview()
+        print("Reopened panel")
+    }
+
+    /// Opt-in soak test. Sample the process after the replacement view is
+    /// visible, at the same point in each cycle. No queries or source IDs
+    /// are included in the memory measurements.
+    private func reportFootprint(after cycle: Int) throws {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.stride)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { throw Failure("Could not read preview footprint") }
+        print("Footprint \(cycle) \(info.phys_footprint)")
+    }
+
     func run(_ state: String) async throws {
         let model = controller.model
         guard model.isPreview, controller.previewInBackground else { throw Failure("Isolated preview required") }
         switch state {
+        case "language":
+            try await press("toggle-search")
+            try await search("ABC")
+            try await expect("Language test did not filter results") { control("filter-count") != nil }
+            let original = store.config.language
+            for code in [original == "ja" ? "en" : "ja", original] {
+                // Change the application's own in-memory preference while
+                // the search editor is alive. The macOS language is untouched.
+                model.setLanguage(code)
+                try await expect("A localized control kept the previous language") {
+                    guard let field = control("source-search"), let settings = control("settings") else { return false }
+                    let searchTitle = field.accessibilityLabel?() ?? field.accessibilityTitle?()
+                    let title = settings.accessibilityLabel?() ?? settings.accessibilityTitle?()
+                    return store.config.language == code && L10n.languageCode == code
+                        && searchTitle == L10n.text("ui.search") && title == L10n.text("ui.preferences")
+                        && NSApp.mainMenu?.items.contains(where: { $0.submenu?.title == L10n.text("menu.edit") }) == true
+                        && control("filter-count") != nil && control("source-demo.squirrel") == nil
+                }
+                print("Language \(code ?? "system")")
+            }
+            try await press("clear-source-filter")
+            try await expect("Clearing failed after changing language") { control("source-demo.squirrel") != nil }
+        case "lifecycle":
+            let option = CommandLine.arguments.first { $0.hasPrefix("--cycles=") }
+            guard let cycles = Int(option.map { String($0.dropFirst("--cycles=".count)) } ?? "3"),
+                  (1...500).contains(cycles) else { throw Failure("Expected 1 to 500 cycles") }
+            for cycle in 1...cycles {
+                try await press("toggle-search")
+                try await search("ABC")
+                try await expect("Filter did not narrow the list") { control("filter-count") != nil }
+                try await reopen()
+                try await expect("Search survived closing the panel") {
+                    control("source-demo.squirrel") != nil && control("source-search") == nil
+                }
+                if option != nil, cycle == 1 || cycle % 10 == 0 || cycle == cycles {
+                    try reportFootprint(after: cycle)
+                }
+            }
+            guard store.current.id == "demo.squirrel" else { throw Failure("Reopening applied a hidden result") }
+        case "first-lifecycle":
+            try await press("source-demo.abc")
+            try await press("setup-next")
+            try await press("setup-keep")
+            try await expect("Draft was not ready") { !model.setupKeepEnabled }
+            try await reopen()
+            try await expect("Closing the panel lost the setup draft") {
+                control("setup-keep") != nil && !model.setupKeepEnabled && model.setupSourceID == "demo.abc"
+            }
+            try await press("setup-back")
+            try await expect("Reopened draft could not return to the picker") { control("source-demo.abc") != nil }
         case "keys":
             try await expect("Picker did not open") { control("keeping-enabled") != nil }
             try shortcut("f", kVK_ANSI_F)
@@ -145,6 +221,15 @@ struct PreviewWalkthrough {
             try await press("source-demo.abc")
             try await expect("Choosing a match did not clear the filter") {
                 store.current.id == "demo.abc" && control("source-demo.squirrel") != nil
+            }
+        case "settings-logs":
+            try await press("diagnostic-logs")
+            try await expect("Log folder error was not exposed") {
+                control("diagnostic-folder-error") != nil && model.logFolder == .failed
+            }
+            try await press("diagnostic-logs")
+            try await expect("Retry did not clear the log folder error") {
+                control("diagnostic-folder-error") == nil && store.logRequests == 2 && model.logFolder == .idle
             }
         case "settings":
             try await press("diagnostic-metadata")

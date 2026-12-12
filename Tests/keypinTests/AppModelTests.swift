@@ -34,6 +34,39 @@ final class AppModelTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testOpeningSeveralViewsSharesOnePendingLoginQuery() async {
+        let store = Store()
+        var services = store.services
+        let check = expectation(description: "One background login check")
+        check.assertForOverFulfill = true
+        services.loginEnabled = { check.fulfill(); return true }
+        let model = AppModel(services: services)
+        let delivered = expectation(description: "Login status reached the UI")
+        let observation = model.$loginEnabled.filter { $0 }.sink { _ in delivered.fulfill() }
+        for _ in 0..<100 { model.refreshLogin() }
+        await fulfillment(of: [check, delivered], timeout: 3)
+        XCTAssertTrue(model.loginEnabled)
+        XCTAssertFalse(model.loginBusy)
+        withExtendedLifetime(observation) {}
+    }
+
+    func testLogFolderActionCoalescesAcrossPresentationsAndCanRecover() {
+        var services = Store().services
+        var requests: [(Bool) -> Void] = []
+        services.openLogFolder = { requests.append($0) }
+        let model = AppModel(services: services, isPreview: true)
+        for _ in 0..<100 { model.openDiagnosticLogs() }
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(model.logFolder, .opening)
+        requests.first?(false)
+        XCTAssertEqual(model.logFolder, .failed)
+        model.openDiagnosticLogs()
+        XCTAssertEqual(requests.count, 2)
+        requests.last?(true)
+        XCTAssertEqual(model.logFolder, .idle)
+    }
+
     func testDuplicateNamesAreDisambiguatedUntilTheCatalogChanges() {
         let store = Store()
         let other = InputChoice(id: "vendor.abc", name: "ABC")
@@ -400,6 +433,23 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(store.writes, 0)
         XCTAssertTrue(store.callbacks.isEmpty)
         withExtendedLifetime(observation) {}
+    }
+
+    func testDismissingLastPanelDropsInactiveIconsAndKeepsTheMenuIcon() {
+        let store = Store()
+        store.choices += (1...198).map { InputChoice(id: "demo.\($0)", name: "Demo \($0)") }
+        var services = store.services
+        var reads = 0
+        services.sourceIcon = { _ in reads += 1; return nil }
+        let model = AppModel(services: services, isPreview: true)
+        model.refresh()
+        for choice in store.choices { _ = model.sourceIcon(for: choice.id) }
+        XCTAssertEqual(reads, 200)
+        model.discardRowArtwork()
+        model.refresh()
+        XCTAssertEqual(reads, 200)
+        _ = model.sourceIcon(for: "ime")
+        XCTAssertEqual(reads, 201)
     }
 
     func testCatalogChangesInvalidateRowArtworkAndRemovedSourcesCannotReuseCachedImages() {

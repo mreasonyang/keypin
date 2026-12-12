@@ -53,6 +53,23 @@ final class MenuBarIconTests: XCTestCase {
         XCTAssertTrue(MenuBarIcon.inputSourceImage(original).isTemplate)
     }
 
+    func testAntialiasedTranslucentInkAndMixedGrayscaleAreDistinguished() {
+        func shape(twoTones: Bool) -> NSImage {
+            NSImage(size: NSSize(width: 22, height: 18), flipped: false) { _ in
+                NSColor.white.withAlphaComponent(0.5).setFill()
+                NSBezierPath(ovalIn: NSRect(x: 3, y: 2, width: 16, height: 14)).fill()
+                if twoTones {
+                    NSColor.black.setFill()
+                    NSBezierPath(ovalIn: NSRect(x: 8, y: 6, width: 6, height: 6)).fill()
+                }
+                return true
+            }
+        }
+        XCTAssertTrue(MenuBarIcon.inputSourceImage(shape(twoTones: false)).isTemplate)
+        XCTAssertFalse(MenuBarIcon.inputSourceImage(shape(twoTones: true)).isTemplate)
+        XCTAssertFalse(MenuBarIcon.inputSourceImage(image { _, _ in .clear }).isTemplate)
+    }
+
     func testOpaqueBlackAndWhiteArtworkRetainsItsInternalContrast() throws {
         let original = image { x, _ in x < 16 ? .black : .white }
         let result = MenuBarIcon.inputSourceImage(original)
@@ -81,6 +98,15 @@ final class MenuBarIconTests: XCTestCase {
     func testOpaqueSingleColorRectangleIsNotTreatedAsAnInkMask() {
         let original = image { _, _ in .black }
         XCTAssertFalse(MenuBarIcon.inputSourceImage(original).isTemplate)
+    }
+
+    func testKeyLegendsDisambiguateNumberedLayoutsAndUseWholeCharacters() {
+        XCTAssertEqual(SourceArtwork.legend(for: "198 · Keyboard"), "198")
+        XCTAssertEqual(SourceArtwork.legend(for: "10-key"), "10")
+        XCTAssertEqual(SourceArtwork.legend(for: "2-Set"), "2")
+        XCTAssertEqual(SourceArtwork.legend(for: " — français"), "F")
+        XCTAssertEqual(SourceArtwork.legend(for: "👩‍💻 简体中文"), "简")
+        XCTAssertNil(SourceArtwork.legend(for: "· 🚀"))
     }
 
     func testMissingAndZeroSizedImagesUseTheKeyboardFallback() throws {

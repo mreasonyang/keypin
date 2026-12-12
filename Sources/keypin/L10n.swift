@@ -17,8 +17,14 @@ enum L10n {
         return Bundle.main
     }()
 
-    /// 空表示跟随系统。只接受应用里带了文案的五种语言。
-    static var languageCode: String?
+    private static let resources = LanguageResources(bundle: appBundle)
+
+    static var languageCode: String? {
+        get { resources.language }
+        set { resources.language = normalized(newValue) }
+    }
+
+    static func systemLanguageDidChange() { resources.resetSystemLanguage() }
 
     static func normalized(_ code: String?) -> String? {
         switch code {
@@ -29,19 +35,68 @@ enum L10n {
         }
     }
 
-    private static var strings: Bundle {
-        // Read the system preference independently of an old per-app AppleLanguages override.
-        let systemLanguages = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?["AppleLanguages"] as? [String] ?? Locale.preferredLanguages
-        let code = languageCode ?? Bundle.preferredLocalizations(from: ["en", "zh-Hans", "zh-Hant", "ja", "ko"], forPreferences: systemLanguages).first ?? "en"
-        guard let url = appBundle.url(forResource: code, withExtension: "lproj"), let bundle = Bundle(url: url) else { return appBundle }
-        return bundle
-    }
-
     static func text(_ key: String) -> String {
-        NSLocalizedString(key, tableName: "Localizable", bundle: strings, comment: "")
+        resources.text(key)
     }
 
     static func format(_ key: String, _ args: CVarArg...) -> String {
         String(format: text(key), locale: Locale.current, arguments: args)
+    }
+}
+
+/// The panel and the login worker can both need a localized label. Keep
+/// one bundle for the current language, never a copy of the global defaults.
+final class LanguageResources {
+    private let lock = NSLock()
+    private let bundle: Bundle
+    private let preferences: () -> [String]
+    private var code: String?
+    private var resolved: Bundle?
+    private var labels: [String: String] = [:]
+
+    init(bundle: Bundle, preferences: @escaping () -> [String] = {
+        // A legacy per-app AppleLanguages override must not change "System".
+        let global = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)
+        return global?["AppleLanguages"] as? [String] ?? Locale.preferredLanguages
+    }) {
+        self.bundle = bundle
+        self.preferences = preferences
+    }
+
+    var language: String? {
+        get { lock.withLock { code } }
+        set {
+            lock.withLock {
+                guard code != newValue else { return }
+                code = newValue
+                resolved = nil
+                labels.removeAll()
+            }
+        }
+    }
+
+    func resetSystemLanguage() {
+        lock.withLock {
+            guard code == nil else { return }
+            resolved = nil
+            labels.removeAll()
+        }
+    }
+
+    func text(_ key: String) -> String {
+        lock.withLock {
+            if let label = labels[key] { return label }
+            if resolved == nil {
+                let language = code ?? Bundle.preferredLocalizations(
+                    from: ["en", "zh-Hans", "zh-Hant", "ja", "ko"], forPreferences: preferences()
+                ).first ?? "en"
+                resolved = bundle.url(forResource: language, withExtension: "lproj").flatMap(Bundle.init(url:)) ?? bundle
+            }
+            let result = (resolved ?? bundle).localizedString(forKey: key, value: nil, table: "Localizable")
+            // Only static strings from the shipped table enter this cache.
+            // Formatted labels, input source identifiers and queries never do.
+            if result != key { labels[key] = result }
+            return result
+        }
     }
 }

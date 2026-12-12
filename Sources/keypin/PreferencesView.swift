@@ -37,6 +37,7 @@ struct PreferencesView: View {
                         shortcut("ui.shortcut-toggle", keys: ["⇧⌘P"])
                         shortcut("ui.search", keys: ["⌘F"])
                         shortcut("ui.shortcut-select", keys: ["↑", "↓", "↩"])
+                        shortcut("ui.shortcut-clear", keys: ["esc"])
                         Text(L10n.text("ui.how-body")).secondaryLabel().padding(.top, 3)
                     }
                     .padding(.leading, PanelMetrics.settingInset)
@@ -47,19 +48,22 @@ struct PreferencesView: View {
             }
 
             SettingsGroup(title: L10n.text("ui.diagnostics")) {
-                SettingRow(icon: .privacy, title: L10n.text("panel.diagnostic-metadata"),
-                           caption: L10n.text("panel.diagnostic-metadata-help")) {
-                    Toggle(L10n.text("panel.diagnostic-metadata"), isOn: Binding(
-                        get: { model.diagnosticMetadataEnabled }, set: model.setDiagnosticMetadataEnabled))
-                        .panelSwitch()
-                        .accessibilityHint(L10n.text("panel.diagnostic-metadata-help"))
-                        .accessibilityIdentifier("diagnostic-metadata")
-                }
+                SettingSwitch(icon: .privacy, title: L10n.text("panel.diagnostic-metadata"), id: "diagnostic-metadata",
+                              caption: L10n.text("panel.diagnostic-metadata-help"),
+                              isOn: Binding(get: { model.diagnosticMetadataEnabled },
+                                            set: model.setDiagnosticMetadataEnabled))
                 InsetDivider()
                 navigation(icon: .logs, title: L10n.text("ui.diagnostic-logs"),
-                           accessory: "arrow.up.forward", id: "diagnostic-logs", action: openDiagnosticLogs)
+                           caption: L10n.text("ui.logs-retention"), accessory: "arrow.up.forward", id: "diagnostic-logs",
+                           busy: model.logFolder == .opening, action: model.openDiagnosticLogs)
                     .help(L10n.text("ui.diagnostic-logs-help"))
                     .accessibilityHint(L10n.text("ui.diagnostic-logs-help"))
+                if model.logFolder == .failed {
+                    Label(L10n.text("warn.diagnostic-logs"), systemImage: "exclamationmark.triangle")
+                        .secondaryLabel()
+                        .padding(.horizontal, 10).padding(.bottom, 8)
+                        .accessibilityIdentifier("diagnostic-folder-error")
+                }
             }
 
             SettingsGroup {
@@ -89,20 +93,19 @@ struct PreferencesView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var loginRow: some View {
-        SettingRow(icon: .login, title: L10n.text("panel.login")) {
-            if model.loginBusy {
+    @ViewBuilder private var loginRow: some View {
+        if model.loginBusy {
+            SettingRow(icon: .login, title: L10n.text("panel.login")) {
                 ProgressView().controlSize(.small).frame(width: 32)
                     .accessibilityLabel(L10n.text("state.updating"))
                     .accessibilityIdentifier("login-progress")
-            } else {
-                Toggle(L10n.text("panel.login"), isOn: Binding(get: { model.loginEnabled }, set: model.setLogin))
-                    .panelSwitch()
-                    .accessibilityHint(L10n.text("panel.login.caption"))
-                    .accessibilityIdentifier("login-enabled")
             }
+        } else {
+            SettingSwitch(icon: .login, title: L10n.text("panel.login"), id: "login-enabled",
+                          isOn: Binding(get: { model.loginEnabled }, set: model.setLogin))
+                .accessibilityHint(L10n.text("panel.login.caption"))
+                .help(L10n.text("panel.login.caption"))
         }
-        .help(L10n.text("panel.login.caption"))
     }
 
     private static let languages = [("en", "English"), ("zh-Hans", "简体中文"), ("zh-Hant", "繁體中文"),
@@ -133,25 +136,18 @@ struct PreferencesView: View {
             .foregroundStyle(.secondary).frame(width: 14).accessibilityHidden(true)
     }
 
-    private func navigation(icon: SettingIcon, title: String, accessory symbolName: String = "chevron.right",
-                            id: String, action: @escaping () -> Void) -> some View {
+    private func navigation(icon: SettingIcon, title: String, caption: String? = nil,
+                            accessory symbolName: String = "chevron.right",
+                            id: String, busy: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            SettingRow(icon: icon, title: title) { accessory(symbolName) }
+            SettingRow(icon: icon, title: title, caption: caption) {
+                if busy { ProgressView().controlSize(.small) }
+                else { accessory(symbolName) }
+            }
         }
         .buttonStyle(PanelButtonStyle(.row))
+        .disabled(busy)
         .accessibilityLabel(title)
         .accessibilityIdentifier(id)
-    }
-
-    private func openDiagnosticLogs() {
-        guard !model.isPreview else { return }
-        do {
-            let directory = try DiagnosticLogStore.shared.prepareDirectory()
-            guard NSWorkspace.shared.open(directory) else { throw CocoaError(.fileReadUnknown) }
-        } catch {
-            let alert = NSAlert()
-            alert.messageText = L10n.text("warn.diagnostic-logs")
-            alert.runModal()
-        }
     }
 }

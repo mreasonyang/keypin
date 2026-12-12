@@ -8,6 +8,7 @@ final class EnforcerTests: XCTestCase {
         var secure = false
         var current = "latin"
         var missing: Set<String> = []
+        var onLookup: (() -> Void)?
         var selectionStatus: Int32 = 0
         var selectionActuallyChanges = true
         var selected: [String] = []
@@ -26,7 +27,8 @@ final class EnforcerTests: XCTestCase {
                 secureInput: { self.secure },
                 currentID: { self.current },
                 find: { id in
-                    self.missing.contains(id) ? nil : EnforcementTarget(id: id, requiresFocus: id.hasPrefix("CJK"))
+                    self.onLookup?()
+                    return self.missing.contains(id) ? nil : EnforcementTarget(id: id, requiresFocus: id.hasPrefix("CJK"))
                 },
                 select: { id in
                     self.selected.append(id)
@@ -230,6 +232,32 @@ final class EnforcerTests: XCTestCase {
         XCTAssertTrue(h.selected.isEmpty)
     }
 
+    func testStaleAutomaticSampleNeverAuthorizesASwitchAfterLookup() {
+        for id in ["abc", "CJK-A"] {
+            for change in ["secure", "pause", "unavailable", "different target"] {
+                let h = Harness()
+                h.config = Config(sourceID: id, enabled: true)
+                let enforcer = h.makeEnforcer()
+                h.onLookup = { [unowned h] in
+                    switch change {
+                    case "secure": h.secure = true
+                    case "pause": h.config.enabled = false
+                    case "unavailable": h.current = ""
+                    default: h.config.sourceID = "another"
+                    }
+                }
+                enforcer.onPoll = { _ in
+                    EnforcementObservation(config: h.config, currentID: h.current, secureInput: h.secure, targetMissing: false)
+                }
+                enforcer.kick()
+                XCTAssertTrue(h.selected.isEmpty, change)
+                XCTAssertTrue(h.launched.isEmpty, change)
+                XCTAssertFalse(enforcer.isSwitching, change)
+                XCTAssertEqual(h.diagnostics.last?.outcome, change == "secure" ? .secureInput : .busy)
+            }
+        }
+    }
+
     func testMissingSourceIsAnExplicitFailure() {
         let h = Harness()
         h.missing.insert("CJK-A")
@@ -294,6 +322,63 @@ final class EnforcerTests: XCTestCase {
         h.current = "CJK-A"
         h.completions[0](.exited(0))
         XCTAssertEqual(outcome, .busy)
+    }
+
+    func testExplicitPauseCancelsAutomaticAndQueuedManualWorkTogether() {
+        let h = Harness()
+        h.config.enabled = true
+        let enforcer = h.makeEnforcer()
+        var automatic: [SwitchOutcome] = [], manual: [SwitchOutcome] = []
+        enforcer.enforce(force: false) { automatic.append($0) }
+        enforcer.enforce(force: true) { manual.append($0) }
+        h.config.enabled = false
+        enforcer.cancelForPause()
+        XCTAssertEqual(manual, [.busy])
+        XCTAssertEqual(h.cancelled, ["CJK-A"])
+        XCTAssertTrue(enforcer.isSwitching)
+        h.config.enabled = true
+        h.current = "CJK-A"
+        h.completions[0](.exited(0))
+        XCTAssertEqual(automatic, [.busy])
+        XCTAssertFalse(enforcer.isSwitching)
+        XCTAssertEqual(h.launched, ["CJK-A"])
+    }
+
+    func testAutomaticCancellationSurvivesFastPauseAndResume() {
+        let h = Harness()
+        h.config.enabled = true
+        let enforcer = h.makeEnforcer()
+        var events: [SwitchOutcome] = []
+        enforcer.enforce(force: false) { events.append($0) }
+        h.config.enabled = false
+        for _ in 0..<20 { enforcer.kick() }
+        XCTAssertEqual(h.cancelled, ["CJK-A"])
+        h.config.enabled = true
+        h.current = "CJK-A"
+        h.completions[0](.exited(0))
+        h.completions[0](.exited(0))
+        XCTAssertEqual(events, [.busy])
+        XCTAssertFalse(enforcer.isSwitching)
+        XCTAssertEqual(h.diagnostics.last?.reason, .helperCancelled)
+    }
+
+    func testPauseDropsQueuedAutomaticTargetEvenIfResumedBeforeChildExit() {
+        let h = Harness()
+        h.config.enabled = true
+        let enforcer = h.makeEnforcer()
+        var events: [SwitchOutcome] = []
+        enforcer.kick()
+        h.config.sourceID = "abc"
+        enforcer.enforce(force: false) { events.append($0) }
+        h.config.enabled = false
+        enforcer.kick()
+        XCTAssertEqual(events, [.busy])
+        h.config.enabled = true
+        h.completions[0](.exited(0))
+        XCTAssertEqual(h.cancelled, ["CJK-A"])
+        XCTAssertTrue(h.selected.isEmpty)
+        enforcer.kick()
+        XCTAssertEqual(h.selected, ["abc"])
     }
 
     func testManualCancellationDropsQueuedWorkAndRejectsLateSuccessExactlyOnce() {
@@ -490,6 +575,9 @@ final class EnforcerTests: XCTestCase {
         XCTAssertFalse(FocusHelper.requestIsCurrent(id: "CJK-B", automatic: false, config: paused))
         XCTAssertFalse(FocusHelper.requestIsCurrent(id: "CJK-A", automatic: true, config: paused))
         XCTAssertTrue(FocusHelper.requestIsCurrent(id: "CJK-A", automatic: false, config: paused))
+        XCTAssertFalse(FocusHelper.canSelect(currentID: "", automatic: true))
+        XCTAssertTrue(FocusHelper.canSelect(currentID: "abc", automatic: true))
+        XCTAssertTrue(FocusHelper.canSelect(currentID: "", automatic: false))
     }
 
     func testAutomaticOutcomesReportFailuresAndRecoveryButIgnoreBusy() {

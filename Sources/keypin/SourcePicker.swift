@@ -1,73 +1,6 @@
 import AppKit
 import SwiftUI
 
-/// Keyboard navigation previews a choice. Only a click or Return commits it.
-/// Each presentation owns its query, independently of the shared setup draft.
-struct SourceSearch: Equatable {
-    var query = ""
-    var cursorID: String?
-    var requested = false
-    var focusRequest = 0
-
-    var isFiltering: Bool { !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-
-    func showsField(sourceCount: Int) -> Bool {
-        sourceCount > 0 && (sourceCount > PanelMetrics.visibleRows || requested || !query.isEmpty)
-    }
-
-    func results(in sources: [InputChoice]) -> [InputChoice] {
-        let terms = query.split(whereSeparator: \.isWhitespace)
-        guard !terms.isEmpty else { return sources }
-        return sources.filter { source in
-            let text = source.name + " " + source.id
-            return terms.allSatisfy { term in
-                text.range(of: String(term), options: [.caseInsensitive, .widthInsensitive, .diacriticInsensitive],
-                           locale: .current) != nil
-            }
-        }
-    }
-
-    func highlighted(in results: [InputChoice]) -> String? {
-        if let cursorID, results.contains(where: { $0.id == cursorID }) { return cursorID }
-        return isFiltering ? results.first?.id : nil
-    }
-
-    func setupChoice(in sources: [InputChoice], draftID: String?, currentID: String) -> InputChoice? {
-        let matches = results(in: sources)
-        let id = highlighted(in: matches) ?? draftID ?? currentID
-        return matches.first { !$0.id.isEmpty && $0.id == id }
-    }
-
-    mutating func move(by step: Int, in results: [InputChoice], from selection: String?) {
-        guard let first = results.first, let last = results.last else { cursorID = nil; return }
-        let start = highlighted(in: results) ?? selection
-        if let index = results.firstIndex(where: { $0.id == start }) {
-            cursorID = results[min(max(0, index + step), results.count - 1)].id
-        } else {
-            cursorID = step < 0 ? last.id : first.id
-        }
-    }
-
-    mutating func focus(reveal: Bool = true) {
-        requested = reveal
-        focusRequest += 1
-    }
-
-    mutating func updateQuery(_ text: String) {
-        query = text
-        cursorID = nil
-    }
-
-    /// The first Escape dismisses a filter or keyboard highlight. A second
-    /// Escape can navigate back or dismiss the presentation.
-    mutating func cancel() -> Bool {
-        if !query.isEmpty { updateQuery(""); return true }
-        guard requested || cursorID != nil else { return false }
-        self = SourceSearch()
-        return true
-    }
-}
-
 struct SourcePicker: View {
     @ObservedObject var model: AppModel
     @Binding var search: SourceSearch
@@ -92,7 +25,7 @@ struct SourcePicker: View {
             }
             SourceList(sources: results, totalCount: model.sources.count, selectedID: selectedID,
                        currentID: model.currentID, cursorID: cursor, isSetup: isSetup, viewport: viewport,
-                       canSelect: !model.configError,
+                       terms: search.terms, canSelect: !model.configError,
                        duplicateNames: model.duplicateSourceNames, sourceIcon: model.sourceIcon(for:),
                        refresh: isSetup ? nil : model.refreshSourceArtwork,
                        clear: {
@@ -203,8 +136,24 @@ struct SourceSearchField: NSViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
+    /// AppKit sends textDidBeginEditing only after the first edit. Reflect
+    /// focus as soon as the field editor is ready, including a bare ⌘F.
+    private final class Field: NSSearchField {
+        override func becomeFirstResponder() -> Bool {
+            let focused = super.becomeFirstResponder()
+            if focused {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, let editor = self.currentEditor(),
+                          self.window?.firstResponder === editor else { return }
+                    (self.delegate as? Coordinator)?.owner.editingChanged(true)
+                }
+            }
+            return focused
+        }
+    }
+
     func makeNSView(context: Context) -> NSSearchField {
-        let field = NSSearchField()
+        let field = Field()
         field.delegate = context.coordinator
         field.controlSize = .large
         field.isBezeled = false
@@ -223,10 +172,12 @@ struct SourceSearchField: NSViewRepresentable {
 
     func updateNSView(_ field: NSSearchField, context: Context) {
         context.coordinator.owner = self
-        field.placeholderAttributedString = NSAttributedString(
-            string: L10n.text("ui.search"),
-            attributes: [.foregroundColor: NSColor.secondaryLabelColor])
-        field.setAccessibilityLabel(L10n.text("ui.search"))
+        let label = L10n.text("ui.search")
+        if field.placeholderAttributedString?.string != label {
+            field.placeholderAttributedString = NSAttributedString(
+                string: label, attributes: [.foregroundColor: NSColor.secondaryLabelColor])
+            field.setAccessibilityLabel(label)
+        }
         if field.stringValue != search.query, (field.currentEditor() as? NSTextView)?.hasMarkedText() != true {
             field.stringValue = search.query
         }
@@ -252,11 +203,14 @@ struct SourceSearchField: NSViewRepresentable {
 
         func controlTextDidChange(_ notification: Notification) {
             guard let field = notification.object as? NSSearchField else { return }
+            guard (field.currentEditor() as? NSTextView)?.hasMarkedText() != true else { return }
             owner.search.updateQuery(field.stringValue)
         }
 
         func searchFieldDidEndSearching(_ sender: NSSearchField) {
-            if sender.stringValue.isEmpty { owner.search.updateQuery("") }
+            if sender.stringValue.isEmpty, (sender.currentEditor() as? NSTextView)?.hasMarkedText() != true {
+                owner.search.updateQuery("")
+            }
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy command: Selector) -> Bool {
@@ -281,6 +235,7 @@ struct SourceList: View {
     var cursorID: String? = nil
     var isSetup = false
     var viewport: CGFloat = PanelMetrics.viewport
+    var terms: [String] = []
     var canSelect = true
     var duplicateNames: Set<String> = []
     var sourceIcon: (String) -> NSImage = { _ in MenuBarIcon.image }
@@ -329,7 +284,13 @@ struct SourceList: View {
                     .accessibilityIdentifier("clear-no-results")
                 }
                 .frame(maxWidth: .infinity).frame(height: listHeight)
-            } else if fullHeight > viewport {
+            } else if sources.count == 1, let source = sources.first, listHeight >= 212 {
+                // A single match can show its full identity, even with a long
+                // label. Leave the bottom strip for the same clear action.
+                row(source, featured: true)
+                    .frame(height: listHeight - 44)
+                    .padding(.bottom, 44)
+            } else if height(of: sources.count) > viewport {
                 ScrollViewReader { proxy in
                     PanelScroll(height: listHeight, inGroup: true) { rows }
                         // SwiftUI attaches a newly hosted lazy scroll view after
@@ -394,14 +355,16 @@ struct SourceList: View {
 
     private var rows: some View {
         LazyVStack(spacing: PanelMetrics.rowSpacing) {
-            ForEach(sources) { source in
-                SourceRow(source: source, icon: sourceIcon(source.id), selected: source.id == selectedID,
-                          current: source.id == currentID, highlighted: source.id == cursorID,
-                          showsID: duplicateNames.contains(source.name), isSetup: isSetup) { onSelect(source.id) }
-                    .disabled(!canSelect)
-                    .id(source.id)
-            }
+            ForEach(sources) { source in row(source).id(source.id) }
         }
+    }
+
+    private func row(_ source: InputChoice, featured: Bool = false) -> some View {
+        SourceRow(source: source, icon: sourceIcon(source.id), selected: source.id == selectedID,
+                  current: source.id == currentID, highlighted: source.id == cursorID,
+                  terms: terms, duplicate: duplicateNames.contains(source.name),
+                  featured: featured, isSetup: isSetup) { onSelect(source.id) }
+            .disabled(!canSelect)
     }
 }
 
@@ -411,79 +374,161 @@ private struct SourceRow: View {
     let selected: Bool
     let current: Bool
     let highlighted: Bool
-    let showsID: Bool
+    let terms: [String]
+    let duplicate: Bool
+    let featured: Bool
     let isSetup: Bool
     let action: () -> Void
-    @State private var hovered = false
     @Environment(\.panelContrast) private var contrast
     @Environment(\.colorScheme) private var scheme
     @Environment(\.isEnabled) private var enabled
 
+    private var featuredTitle: String {
+        if isSetup { return L10n.text(selected ? "ui.target" : "ui.select-source") }
+        if current { return L10n.text(selected ? "ui.pinned" : "ui.pin-this") }
+        return L10n.text("ui.switch-and-keep")
+    }
+
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let match = SourceMatch(source, terms: terms, alwaysShowsID: duplicate || featured)
+        let label = match.showsID ? source.name + ", " + source.id : source.name
+        let states = [selected ? L10n.text("ui.target") : nil, current ? L10n.text("ui.current-badge") : nil]
+        let hint = isSetup ? nil : (current ? featuredTitle : L10n.text("ui.choose-hint"))
         Button(action: action) {
-            HStack(spacing: 10) {
-                SourceArtwork(image: icon, name: source.name)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(source.name)
-                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                        .lineLimit(showsID ? 1 : 2)
-                        .truncationMode(.middle)
-                    if showsID {
-                        Text(source.id).font(.caption).foregroundStyle(PanelInk.secondary(scheme, contrast))
-                            .lineLimit(1).truncationMode(.middle)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                if current {
-                    Text(L10n.text("ui.current-badge"))
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(PanelInk.secondary(scheme, contrast))
-                        .fixedSize()
-                        .accessibilityHidden(true)
-                }
-                Group {
-                    if selected {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .heavy))
-                            .foregroundStyle(PanelInk.onGold)
-                            .frame(width: 18, height: 18)
-                            .background(Circle().fill(PanelInk.gold))
-                    } else {
-                        Image(systemName: highlighted ? "return" : "pin")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(PanelInk.secondary(scheme, contrast))
-                            .opacity(highlighted || (enabled && hovered && !isSetup) ? 1 : 0)
-                    }
-                }
-                .frame(width: 18)
-                .accessibilityHidden(true)
+            Group {
+                if featured { spotlight(match) }
+                else { compactRow(match) }
             }
-            .padding(.horizontal, 10)
-            .frame(height: PanelMetrics.rowHeight)
-            .background {
-                if selected {
-                    shape.fill(PanelInk.selection(scheme))
-                        .overlay(shape.strokeBorder(PanelInk.gold.opacity(contrast == .increased ? 1 : 0.46)))
-                } else if highlighted {
-                    shape.fill(Color.accentColor.opacity(0.08))
-                }
-            }
+            .background { background }
             .overlay {
-                if highlighted {
-                    shape.strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
+                if highlighted && enabled {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
+                        .allowsHitTesting(false)
                 }
             }
             .contentShape(Rectangle())
         }
         .buttonStyle(PanelButtonStyle(.row))
-        .onHover { hovered = $0 }
-        .help([source.name, source.id, isSetup ? nil : L10n.text("ui.choose-hint")].compactMap { $0 }.joined(separator: "\n"))
-        .accessibilityLabel(showsID ? source.name + ", " + source.id : source.name)
-        .accessibilityValue([selected ? L10n.text("ui.target") : nil, current ? L10n.text("ui.current-badge") : nil]
-            .compactMap { $0 }.joined(separator: ", "))
-        .accessibilityHint(isSetup ? "" : L10n.text("ui.choose-hint"))
+        .help([source.name, source.id, hint].compactMap { $0 }.joined(separator: "\n"))
+        .accessibilityLabel(label)
+        .accessibilityValue(states.compactMap { $0 }.joined(separator: ", "))
+        .accessibilityHint(hint ?? "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("source-" + source.id)
+    }
+
+    private func compactRow(_ match: SourceMatch) -> some View {
+        HStack(spacing: 9) {
+            SourceArtwork(image: icon, name: source.name)
+            VStack(alignment: .leading, spacing: 1) {
+                marked(source.name, match.name)
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .lineLimit(match.showsID ? 1 : 2)
+                    .truncationMode(.middle)
+                if match.showsID {
+                    identifier(match)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if current { currentBadge }
+            SourceIndicator(selected: selected, highlighted: highlighted && enabled, isSetup: isSetup)
+        }
+        .padding(.horizontal, 10)
+        .frame(height: PanelMetrics.rowHeight)
+    }
+
+    private func spotlight(_ match: SourceMatch) -> some View {
+        VStack(spacing: 7) {
+            SourceArtwork(image: icon, name: source.name, size: 46)
+            VStack(spacing: 3) {
+                marked(source.name, match.name)
+                    .font(.system(size: 16, weight: .semibold))
+                    .lineLimit(2).truncationMode(.middle)
+                identifier(match)
+            }
+            .multilineTextAlignment(.center)
+            HStack(spacing: 6) {
+                if current { currentBadge }
+                if selected { SourceIndicator(selected: true, highlighted: false, isSetup: isSetup) }
+                if enabled {
+                    Text(featuredTitle)
+                        .font(.system(size: 12, weight: .semibold))
+                    if !isSetup { ShortcutKey(text: "↩") }
+                }
+            }
+            .padding(.top, 3)
+        }
+        .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func identifier(_ match: SourceMatch) -> some View {
+        marked(source.id, match.identifier)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundStyle(PanelInk.secondary(scheme, contrast))
+            .lineLimit(1).truncationMode(.middle)
+    }
+
+    private func marked(_ text: String, _ matches: [SourceMatch.Match]) -> Text {
+        guard !matches.isEmpty else { return Text(text) }
+        var value = AttributedString(text)
+        let paint = PanelInk.match(scheme)
+        for match in matches {
+            guard let range = Range(match, in: value) else { continue }
+            value[range].foregroundColor = contrast == .increased ? PanelInk.onGold : paint.ink
+            value[range].backgroundColor = contrast == .increased ? PanelInk.gold : paint.background
+        }
+        return Text(value)
+    }
+
+    private var currentBadge: some View {
+        Text(L10n.text("ui.current-badge"))
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(contrast == .increased ? Color.primary : (scheme == .dark ? .rgb(0xDCE1E9) : .rgb(0x454D59)))
+            .padding(.horizontal, 7).frame(height: 19)
+            .background(Capsule().fill(Color.primary.opacity(0.065)))
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var background: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        if selected {
+            shape.fill(PanelInk.selection(scheme))
+                .overlay(shape.strokeBorder(PanelInk.gold.opacity(contrast == .increased ? 1 : 0.32)))
+        } else if highlighted && enabled {
+            shape.fill(Color.accentColor.opacity(featured ? 0.045 : 0.08))
+        }
+    }
+}
+
+private struct SourceIndicator: View {
+    let selected: Bool
+    let highlighted: Bool
+    let isSetup: Bool
+    @Environment(\.keyHovered) private var hovered
+    @Environment(\.panelContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Group {
+            if selected {
+                Image(systemName: isSetup ? "checkmark" : "pin.fill")
+                    .font(.system(size: 11, weight: isSetup ? .bold : .medium))
+                    .rotationEffect(.degrees(isSetup ? 0 : 30))
+                    .foregroundStyle(PanelInk.onGold)
+                    .frame(width: 20, height: 20)
+                    .background(Circle().fill(PanelInk.gold))
+            } else if highlighted || (hovered && !isSetup) {
+                Image(systemName: highlighted ? "return" : "pin")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(PanelInk.secondary(scheme, contrast))
+            } else {
+                Color.clear
+            }
+        }
+        .frame(width: 20, height: 20)
+        .accessibilityHidden(true)
     }
 }

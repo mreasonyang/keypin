@@ -23,6 +23,66 @@ final class SourceSearchTests: XCTestCase {
         }
     }
 
+    func testHighlightsUseOriginalScriptAndRevealWhatMatched() {
+        let mixed = SourceMatch(sources[1], terms: ["鼠", "ZH-hans"], alwaysShowsID: false)
+        XCTAssertTrue(mixed.showsID)
+        XCTAssertEqual(mixed.name.map { String(sources[1].name[$0]) }, ["鼠"])
+        XCTAssertEqual(mixed.identifier.map { String(sources[1].id[$0]) }, ["zh-Hans"])
+        let french = SourceMatch(sources[2], terms: ["francais", "ｃａｎａｄａ"], alwaysShowsID: false)
+        XCTAssertFalse(french.showsID)
+        XCTAssertEqual(french.name.map { String(sources[2].name[$0]) }, ["Français", "Canada"])
+        XCTAssertTrue(SourceMatch(sources[3], terms: ["ＡＢＣ"], alwaysShowsID: true).showsID)
+        XCTAssertFalse(SourceMatch(sources[3], terms: ["abc"], alwaysShowsID: false).showsID)
+    }
+
+    func testIndexSeesRenamesReordersAndRemovalsEvenWhenCountAndQueryAreUnchanged() {
+        let search = SourceSearch(query: "ABC")
+        XCTAssertEqual(search.results(in: sources), [sources[0], sources[3]])
+        var updated = sources
+        updated[1] = InputChoice(id: sources[1].id, name: "AＢＣ · Traditional")
+        updated.swapAt(0, 1)
+        XCTAssertEqual(search.results(in: updated), [updated[0], updated[1], updated[3]])
+        XCTAssertEqual(search.results(in: []), [])
+        XCTAssertEqual(search.results(in: sources), [sources[0], sources[3]])
+    }
+
+    func testSearchCopiesKeepIndependentQueriesAndDoNotRetainAnOldCursorOnEdits() {
+        var original = SourceSearch(query: "abc")
+        original.move(by: 1, in: original.results(in: sources), from: nil)
+        var current = original
+        current.updateQuery("abc")
+        XCTAssertEqual(current.cursorID, "other.abc", "Duplicate AppKit notifications must not move the cursor")
+        current.updateQuery("Français")
+        XCTAssertNil(current.cursorID)
+        XCTAssertEqual(current.results(in: sources), [sources[2]])
+        XCTAssertEqual(original.results(in: sources), [sources[0], sources[3]])
+        current.updateQuery(" \n　 ")
+        XCTAssertFalse(current.isFiltering)
+        XCTAssertEqual(current.results(in: sources), sources)
+    }
+
+    func testLongPasteKeepsTheOriginalQueryAndHighlightsEachTermOnce() {
+        let query = String(repeating: " 鼠 ＺＨ-hans　", count: 2_000)
+        var search = SourceSearch(query: query)
+        XCTAssertEqual(search.query, query)
+        XCTAssertEqual(search.terms, ["鼠", "ＺＨ-hans"])
+        XCTAssertEqual(search.results(in: sources), [sources[1]])
+        let match = SourceMatch(sources[1], terms: search.terms, alwaysShowsID: false)
+        XCTAssertEqual(match.name.count, 1)
+        XCTAssertEqual(match.identifier.count, 1)
+        search.updateQuery("  ")
+        XCTAssertTrue(search.terms.isEmpty)
+        XCTAssertEqual(search.results(in: sources), sources)
+    }
+
+    func testIndexFoldsAgainWhenLocaleChanges() {
+        let index = SourceIndex()
+        let choices = [InputChoice(id: "en", name: "I"), InputChoice(id: "tr", name: "ı")]
+        XCTAssertEqual(index.results(["i"], in: choices, locale: Locale(identifier: "en")), [choices[0]])
+        XCTAssertEqual(index.results(["i"], in: choices, locale: Locale(identifier: "tr")), [])
+        XCTAssertEqual(index.results(["ı"], in: choices, locale: Locale(identifier: "tr")), choices)
+    }
+
     func testNavigationClampsToVisibleMatchesAndDoesNotRetainAFilteredOutCursor() {
         var search = SourceSearch()
         XCTAssertNil(search.highlighted(in: sources))

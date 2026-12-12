@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import keypin
 
@@ -129,6 +130,25 @@ final class UpdateTests: XCTestCase {
         driver.pendingUpdateVersion = nil
         driver.onChange?()
         XCTAssertNil(model.pendingUpdateVersion)
+    }
+
+    func testRepeatedCallbacksDoNotTriggerMoreRenderingOrWriteUnchangedPreferences() {
+        let driver = Driver()
+        let model = makeModel(driver)
+        var renders = 0
+        let observation = model.objectWillChange.sink { renders += 1 }
+        defer { observation.cancel() }
+        for _ in 0..<100 { driver.onChange?() }
+        model.setAutomaticallyChecksForUpdates(false)
+        XCTAssertEqual(driver.preferenceWrites, 0)
+        XCTAssertEqual(renders, 0)
+        driver.pendingUpdateVersion = "2.0"
+        for _ in 0..<100 { driver.onChange?() }
+        XCTAssertEqual(renders, 1)
+        model.setAutomaticallyChecksForUpdates(true)
+        model.setAutomaticallyDownloadsUpdates(false)
+        XCTAssertEqual(driver.preferenceWrites, 1)
+        XCTAssertEqual(renders, 2)
     }
 
     func testLaunchAgentDoesNotRaceSparkleAfterSuccessfulExit() throws {

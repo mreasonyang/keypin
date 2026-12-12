@@ -9,6 +9,7 @@ import os
 import platform
 import plistlib
 import re
+import stat
 import shutil
 import subprocess
 import tempfile
@@ -92,7 +93,7 @@ class Profile:
         self.config.write_text(json.dumps({"sourceID": source, "enabled": enabled,
                                            "language": "ja", "onboardingCompleted": True}))
 
-    def check_cli(self):
+    def check_cli(self, toggle_batches=1):
         self.config.unlink(missing_ok=True)
         require("target" not in self.cli(), "Unexpected target on first launch")
         self.cli("resume", error="no_target")
@@ -115,10 +116,37 @@ class Profile:
         require(self.cli("resume")["enabled"] and not self.cli("pause")["enabled"], "Pause/resume failed")
         saved = self.config.read_bytes()
         with ThreadPoolExecutor(max_workers=6) as pool:
-            results = list(pool.map(self.cli, ["toggle"] * 6))
-        require(sum(r["enabled"] for r in results) == 3 and all(not r["running"] for r in results)
-                and self.config.read_bytes() == saved, "Concurrent edits lost state or started the GUI")
+            for batch in range(toggle_batches):
+                results = list(pool.map(self.cli, ["toggle"] * 6))
+                require(sum(r["enabled"] for r in results) == 3 and all(not r["running"] for r in results)
+                        and self.config.read_bytes() == saved,
+                        f"Concurrent edits lost state or started the GUI in batch {batch + 1}")
         return current
+
+    def check_storage(self, current):
+        # Exercise the shipping CLI on an older, permissive file. Preserve
+        # unknown fields and allow the user to repair an oversized config.
+        original = self.config.read_bytes()
+        extra = {"future": {"items": [True, 13], "name": "テスト"}}
+        self.config.write_text(json.dumps({**json.loads(original), **extra}))
+        self.config.chmod(0o644)
+        self.cli("resume")
+        require(json.loads(self.config.read_bytes()) == {**json.loads(original), **extra, "enabled": True},
+                "An edit dropped a setting written by a different version")
+        for path in (self.config, self.config.with_name("config.lock")):
+            require(stat.S_IMODE(path.stat().st_mode) == 0o600, "Settings must be private after an edit")
+        identity = self.config.stat()
+        require(self.cli("resume")["target"]["id"] == current, "Repeat save changed the target")
+        unchanged = self.config.stat()
+        require((identity.st_ino, identity.st_mtime_ns) == (unchanged.st_ino, unchanged.st_mtime_ns),
+                "Repeat save rewrote the configuration")
+        excessive = original + b" " * (64 * 1024)
+        self.config.write_bytes(excessive)
+        self.cli("status", error="invalid_config")
+        self.cli("pause", error="invalid_config")
+        require(self.config.read_bytes() == excessive, "Oversized configuration was overwritten")
+        self.config.write_bytes(original)
+        require(not self.cli()["enabled"], "Configuration could not be restored")
 
     def prepare_upgrade(self, source):
         # Use the old executable's own encoder to create the on-disk config.
@@ -228,6 +256,8 @@ class Profile:
         self.write(missing, True)
         with self.background() as pid:
             _, snapshot = self.verify_start(pid, "missing_source")
+            for path in (self.config.with_name("gui.lock"), self.log):
+                require(stat.S_IMODE(path.stat().st_mode) == 0o600, "Private runtime files must be owner-only")
             secure = snapshot["secureInput"]
             run(self.helper, "focus", missing, "--automatic", env=self.env, expected=75 if secure else 77)
             require(not self.cli("pause")["enabled"], "CLI pause failed while GUI was running")
@@ -262,11 +292,15 @@ def main():
     parser.add_argument("--previous", type=Path, help="Signed previous release with JSON CLI support")
     parser.add_argument("--launchd", action="store_true", help="Start and unload a temporary unique GUI job")
     parser.add_argument("--secure-apply", action="store_true", help="Verify apply refusal during existing secure input")
+    parser.add_argument("--toggle-batches", type=int, default=1, help="Groups of six simultaneous CLI writers")
     args = parser.parse_args()
+    if args.toggle_batches < 1:
+        parser.error("--toggle-batches must be positive")
     with tempfile.TemporaryDirectory(prefix="keypin-e2e-") as directory:
         profile = Profile(Path(directory).resolve())
         current_build = profile.replace(args.app)
-        source = profile.check_cli()
+        source = profile.check_cli(args.toggle_batches)
+        profile.check_storage(source)
         previous_build = profile.replace(args.previous, previous=True) if args.previous else None
         legacy = profile.prepare_upgrade(source)
         if args.previous:
@@ -278,8 +312,11 @@ def main():
             require(secure, "This optional check requires existing secure input")
             profile.check_secure_apply()
     print(json.dumps({"passed": True, "macOS": platform.mac_ver()[0], "architecture": platform.machine(),
-                      "previous": previous_build, "candidate": current_build, "concurrentToggles": 6,
+                      "previous": previous_build, "candidate": current_build, "concurrentToggles": 6 * args.toggle_batches,
+                      "writersPerBatch": 6,
                       "migration": True, "restart": True, "launchd": args.launchd,
+                      "privateFiles": True, "preservedUnknownFields": True, "idempotentSave": True,
+                      "oversizedConfigPreserved": True,
                       "guiObservedCLIPause": True, "recoveryAfterRepair": True,
                       "secureInputObserved": secure, "secureApplyRejected": True if args.secure_apply else None}))
 

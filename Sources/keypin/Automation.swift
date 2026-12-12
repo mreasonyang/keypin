@@ -73,7 +73,7 @@ struct CLIRequest: Equatable {
 struct AutomationServices {
     var load: () throws -> Config
     var update: (_ edit: (inout Config) throws -> Void) throws -> Config
-    var choices: () -> [InputChoice]
+    var choice: (String) -> InputChoice?
     var current: () -> InputChoice
     var running: () throws -> Bool
     var secureInput: () -> Bool
@@ -83,8 +83,8 @@ struct AutomationServices {
         AutomationServices(
             load: { try ConfigStore.loadChecked() },
             update: { try ConfigStore.update($0) },
-            choices: Catalog.choices,
-            current: { let source = Catalog.current(); return InputChoice(id: source.id, name: source.name) },
+            choice: { id in Catalog.find(id).map { InputChoice(id: id, name: $0.name) } },
+            current: Catalog.current,
             running: { try InstanceLock.isHeld(at: ConfigStore.directory.appendingPathComponent("gui.lock")) },
             secureInput: { IsSecureEventInputEnabled() },
             loginEnabled: { Agent.isLoginEnabled }
@@ -99,7 +99,7 @@ struct Automation {
         let config = try config ?? readConfig()
         let current = services.current()
         let target = config.sourceID.map { id in
-            let source = services.choices().first { $0.id == id }
+            let source = services.choice(id)
             return AutomationTarget(id: id, name: source?.name, available: source != nil)
         }
         let running: Bool
@@ -144,7 +144,7 @@ struct Automation {
         guard let id, !id.isEmpty else {
             throw AutomationFailure(code: "no_target", message: "No input source is selected. Use keypin set <source-id> first.")
         }
-        guard services.choices().contains(where: { $0.id == id }) else {
+        guard services.choice(id) != nil else {
             throw AutomationFailure(code: "missing_source", message: "The selected input source is not available. Run keypin list and select an available source.")
         }
     }

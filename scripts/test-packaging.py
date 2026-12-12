@@ -13,7 +13,9 @@ import tempfile
 
 
 APP_NAME = "KeyPin.app"
-PHASES = ("success", "first-install", "universal", "missing-intel", "icon", "sign", "sign-downloader", "sign-helper", "verify", "missing-framework", "framework-copy", "rpath", "helper-embed", "helper-rpath", "retire", "publish", "published-error")
+PHASES = ("success", "first-install", "universal", "missing-intel", "icon", "strip", "sign", "sign-downloader",
+          "sign-helper", "verify", "missing-framework", "framework-copy", "rpath", "helper-embed", "helper-merge",
+          "helper-sparkle", "helper-swiftui", "retire", "publish", "published-error")
 
 
 def run_fixture(source: Path, base: Path, phase: str) -> None:
@@ -72,18 +74,35 @@ else
 fi
 ''')
     (tools / "otool").write_text('''#!/bin/bash
-if [[ "$1" == -L ]]; then
+if [[ "$*" == *keypin-focus ]]; then
+  if [[ "$FAIL_PHASE" == "helper-sparkle" ]]; then echo '@rpath/Sparkle.framework/Versions/B/Sparkle'; fi
+  if [[ "$FAIL_PHASE" == "helper-swiftui" ]]; then echo '/System/Library/Frameworks/SwiftUI.framework/SwiftUI'; fi
+elif [[ "$1" == -L ]]; then
   echo '@rpath/Sparkle.framework/Versions/B/Sparkle'
-elif [[ "$2" == *keypin-focus ]]; then
-  if [[ "$FAIL_PHASE" != "helper-rpath" ]]; then
-    echo '         path @executable_path/../../../../Frameworks (offset 12)'
-  fi
 elif [[ "$FAIL_PHASE" != "rpath" ]]; then
   echo '         path @executable_path/../Frameworks (offset 12)'
 fi
 ''')
-    (tools / "install_name_tool").write_text('''#!/bin/bash
-[[ "$FAIL_PHASE" != "helper-embed" ]] || exit 70
+    (tools / "xcrun").write_text('''#!/bin/bash
+set -euo pipefail
+if [[ "$1" == strip ]]; then
+  [[ "$FAIL_PHASE" != "strip" ]] || exit 75
+  [[ "$2" == -S && "$3" == -x && "$4" == *"/.keypin-stage."*"/Contents/MacOS/keypin" ]] || exit 76
+elif [[ "$1" == lipo ]]; then
+  [[ "$FAIL_PHASE" != "helper-merge" ]] || exit 71
+  [[ "$2" == -create && "$5" == -output ]] || exit 72
+  cat "$3" "$4" > "$6"
+  chmod +x "$6"
+else
+  [[ "$1" == --sdk && "$2" == macosx && "$3" == swiftc ]] || exit 73
+  [[ "$FAIL_PHASE" != "helper-embed" ]] || exit 70
+  [[ "$*" == *"/packaging/FocusMain.swift"* && "$*" != *"Sparkle"* ]] || exit 74
+  while [[ "$1" != -target ]]; do shift; done
+  cpu="$2"
+  while [[ "$1" != -o ]]; do shift; done
+  echo "$cpu" > "$2"
+  chmod +x "$2"
+fi
 ''')
     (tools / "ditto").write_text('''#!/bin/bash
 [[ "$FAIL_PHASE" != "framework-copy" ]] || exit 68
@@ -124,7 +143,7 @@ exec /bin/mv "$@"
         FIXTURE_ROOT=str(fixture),
         PACKAGE_APP_NAME=APP_NAME,
         KEYPIN_PACKAGE_MODE="development",
-        KEYPIN_ARCH="universal" if phase in ("universal", "missing-intel") else "arm64",
+        KEYPIN_ARCH="universal" if phase in ("universal", "missing-intel", "helper-merge") else "arm64",
         SPARKLE_PUBLIC_KEY="",
     )
     result = subprocess.run(
@@ -136,6 +155,11 @@ exec /bin/mv "$@"
     if phase in ("success", "first-install", "universal"):
         assert result.returncode == 0, result.stderr
         assert (app / "Contents/MacOS/keypin").read_text() == "new-binary\n"
+        helper = app / "Contents/Helpers/KeyPin Focus Helper.app/Contents/MacOS/keypin-focus"
+        targets = ["arm64-apple-macos13.0"]
+        if phase == "universal":
+            targets.append("x86_64-apple-macos13.0")
+        assert helper.read_text().splitlines() == targets, phase
         assert (app / "Contents/Resources/LICENSE").read_bytes() == (source / "LICENSE").read_bytes()
         assert (app / "Contents/Resources/Sparkle-LICENSE").read_text() == "Sparkle license fixture\n"
         assert (app / "Contents/Frameworks/Sparkle.framework/Versions/Current").is_symlink()

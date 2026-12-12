@@ -28,14 +28,18 @@ else:
     result = subprocess.run(["/usr/bin/arch", "-x86_64", runner, "-XCTest", "All", str(bundles[0])],
                             cwd=ROOT, capture_output=True, text=True)
     output = result.stdout + result.stderr
-    summaries = [tuple(map(int, match)) for match in re.findall(
-        r"Executed (\d+) tests?, with (\d+) failures? \((\d+) unexpected\)", output)]
-    summary = max(summaries, default=(0, 0, 0))
-    report.update(testExitCode=result.returncode, tests=summary[0], failures=summary[1], unexpected=summary[2])
+    # An active secure-input session can skip one system test. Include the
+    # skipped count so the suite total cannot fall back to a smaller class.
+    summaries = [tuple(int(value or 0) for value in match) for match in re.findall(
+        r"Executed (\d+) tests?, with (?:(\d+) tests? skipped and )?(\d+) failures? \((\d+) unexpected\)", output)]
+    summary = max(summaries, default=(0, 0, 0, 0))
+    report.update(testExitCode=result.returncode, tests=summary[0], skipped=summary[1],
+                  failures=summary[2], unexpected=summary[3])
     report["failingTests"] = re.findall(r"Test Case '-\[keypinTests\.([A-Za-z0-9_]+ [A-Za-z0-9_]+)\]' failed", output)
     report["runnerArchitectureMismatch"] = "incompatible architecture" in output
     report["rosettaUnavailable"] = "Bad CPU type" in output
-report["passed"] = build.returncode == 0 and report.get("testExitCode") == 0 and report.get("tests", 0) > 0 and report.get("failures") == 0
+report["passed"] = (build.returncode == 0 and report.get("testExitCode") == 0
+                    and report.get("tests", 0) > report.get("skipped", 0) and report.get("failures") == 0)
 (OUT / "intel-tests.json").write_text(json.dumps(report, indent=2) + "\n")
 print(json.dumps(report))
 sys.exit(0 if report["passed"] else 1)

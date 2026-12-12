@@ -24,11 +24,29 @@ enum Preview {
         var diagnosticMetadataEnabled = false
         var switchDelay: TimeInterval = 0
         var switchGeneration = 0
+        var logRequests = 0
         var pendingChoices: [InputChoice]?
         var subscriptions = Set<AnyCancellable>()
 
         static let standardChoices = [InputChoice(id: "demo.abc", name: "ABC"),
                                       InputChoice(id: "demo.squirrel", name: "鼠须管 · 简体中文")]
+
+        /// Exercise both native TIS artwork styles without looking at this
+        /// Mac's catalog or shipping anyone's input-method assets.
+        static func sampleIcon(_ id: String) -> NSImage? {
+            if id == "demo.abc" { return NSImage(systemSymbolName: "globe", accessibilityDescription: nil) }
+            guard id == "demo.squirrel" else { return nil }
+            return NSImage(size: NSSize(width: 18, height: 18), flipped: false) { _ in
+                NSColor.systemRed.setFill()
+                NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 18, height: 18), xRadius: 4, yRadius: 4).fill()
+                let text = NSAttributedString(string: "中", attributes: [
+                    .font: NSFont.systemFont(ofSize: 13, weight: .bold), .foregroundColor: NSColor.white
+                ])
+                let size = text.size()
+                text.draw(at: NSPoint(x: (18 - size.width) / 2, y: (18 - size.height) / 2))
+                return true
+            }
+        }
 
         init(state: String, language: String) {
             choices = Self.standardChoices
@@ -146,12 +164,19 @@ enum Preview {
             cancelSwitch: { store.cancelSwitch() },
             // Optional bundle-only visual fixtures; never read the live input-source catalog.
             sourceIcon: { id in
+                if state == "artwork" || state == "first-artwork" { return Store.sampleIcon(id) }
                 guard let url = Bundle.main.url(forResource: id, withExtension: "tiff", subdirectory: "PreviewArtwork") else { return nil }
                 return NSImage(contentsOf: url)
             },
             isConflictPaused: { store.conflictPaused },
             diagnosticMetadataEnabled: { store.diagnosticMetadataEnabled },
-            setDiagnosticMetadataEnabled: { store.diagnosticMetadataEnabled = $0 }
+            setDiagnosticMetadataEnabled: { store.diagnosticMetadataEnabled = $0 },
+            openLogFolder: { finish in
+                // Simulate the reply without touching the user's logs or Finder.
+                store.logRequests += 1
+                let success = state != "settings-logs" || store.logRequests > 1
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { finish(success) }
+            }
         )
         let controller = AppController.shared
         controller.model = AppModel(services: services, isPreview: true)
@@ -189,7 +214,7 @@ enum Preview {
         // stay in the background even when they also write snapshots.
         controller.previewInBackground = arguments.contains("--smoke-test") || arguments.contains("--walkthrough")
         let renderOnce = controller.previewInBackground || snapshot != nil
-        let startsOnConfirmation = state == "first-confirm" || state == "first-long-confirm"
+        let startsOnConfirmation = ["first-confirm", "first-long-confirm", "first-artwork"].contains(state)
         if startsOnConfirmation || state == "first-refresh" || renderOnce {
             // Exercise real window creation and layout on CI's older macOS runtime.
             // This entry point only exists in debug builds with in-memory services.
@@ -308,6 +333,9 @@ enum Preview {
         case "settings-login-error":
             model.setLogin(false)
             check(model.loginEnabled && model.notices.map(\.id) == [.login])
+        case "settings-logs":
+            model.openDiagnosticLogs()
+            check(model.logFolder == .opening)
         case "retry-success":
             check(model.canRetrySwitch)
             model.retry()

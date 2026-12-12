@@ -20,12 +20,15 @@ struct AppServices {
     var recordDiagnostics: (DiagnosticSnapshot) -> Void = { _ in }
     var diagnosticMetadataEnabled: () -> Bool = { false }
     var setDiagnosticMetadataEnabled: (Bool) -> Void = { _ in }
+    var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var sourceAvailable: ((String) -> Bool)? = nil
+    var openLogFolder: (@escaping (Bool) -> Void) -> Void = { $0(false) }
 
     static var live: AppServices {
         AppServices(
             load: { try ConfigStore.loadChecked() }, save: { try ConfigStore.save($0) },
             choices: { Catalog.choices() },
-            current: { let value = Catalog.current(); return InputChoice(id: value.id, name: value.name) },
+            current: Catalog.current,
             loginEnabled: { Agent.isLoginEnabled },
             setLogin: { on in
                 if on {
@@ -34,10 +37,11 @@ struct AppServices {
                 } else { try Agent.uninstall(stopRunningAgent: false) }
             },
             apply: { completion in Enforcer.shared.enforce(force: true, finish: completion) },
-            updateConfig: { edit in try ConfigStore.update(edit) },
+            // Keep the main thread responsive if a separate CLI writer stalls.
+            updateConfig: { edit in try ConfigStore.update(wait: .milliseconds(32), edit) },
             secureInput: { IsSecureEventInputEnabled() },
             isSwitching: { Enforcer.shared.isSwitching },
-            cancelSwitch: { Enforcer.shared.cancelManualRequests() },
+            cancelSwitch: { Enforcer.shared.cancelForPause() },
             sourceIcon: { Catalog.icon(for: $0) },
             isConflictPaused: { Enforcer.shared.isConflictPaused },
             recordDiagnostics: { RuntimeDiagnostics.shared.observe($0) },
@@ -45,7 +49,7 @@ struct AppServices {
             setDiagnosticMetadataEnabled: { enabled in
                 UserDefaults.standard.set(enabled, forKey: DiagnosticPreferences.metadataKey)
                 if !enabled {
-                    DiagnosticLogStore.shared.maintain { success in
+                    DiagnosticLogStore.shared.maintain(removingApplicationMetadata: true) { success in
                         guard !success else { return }
                         DispatchQueue.main.async {
                             let alert = NSAlert()
@@ -53,6 +57,13 @@ struct AppServices {
                             alert.runModal()
                         }
                     }
+                }
+            },
+            sourceAvailable: { Catalog.find($0) != nil },
+            openLogFolder: { completion in
+                DiagnosticLogStore.shared.prepareDirectory { result in
+                    guard case .success(let folder) = result else { completion(false); return }
+                    completion(NSWorkspace.shared.open(folder))
                 }
             }
         )
@@ -66,9 +77,23 @@ struct PanelNotice: Identifiable, Equatable {
     let message: String
 }
 
+enum LogFolderState { case idle, opening, failed }
+
 final class AppModel: ObservableObject {
     static let shared = AppModel()
-    @Published var sources: [InputChoice] = []
+    @Published var sources: [InputChoice] = [] {
+        didSet {
+            // Build lookup data once per catalog change. A short list of
+            // matches must still disambiguate names from the full catalog.
+            sourcesByID = Dictionary(sources.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            var names: Set<String> = []
+            duplicateSourceNames.removeAll()
+            for choice in sources where !names.insert(choice.name).inserted { duplicateSourceNames.insert(choice.name) }
+            sourceArtwork.removeAll()
+        }
+    }
+    private var sourcesByID: [String: InputChoice] = [:]
+    private var nextCatalogCheck: TimeInterval = 0
     private(set) var duplicateSourceNames: Set<String> = []
     @Published var currentName = ""
     @Published var currentID = ""
@@ -82,6 +107,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var notices: [PanelNotice] = []
     var warning: String? { notices.isEmpty ? nil : notices.map(\.message).joined(separator: "\n") }
     @Published private(set) var diagnosticMetadataEnabled = false
+    @Published private(set) var logFolder: LogFolderState = .idle
     @Published private(set) var secureInput = false
     @Published private(set) var automaticSwitching = false
     @Published private(set) var conflictPaused = false
@@ -117,10 +143,10 @@ final class AppModel: ObservableObject {
     private var loginErrorDetail: String?
     private var request = 0
     private var loginRefresh = 0
+    private var checkingLogin = false
     // Cache the normalized artwork, including the fallback, so menus and list
     // rows share one image without querying the catalog during every redraw.
     private var sourceArtwork: [String: NSImage] = [:]
-    private var artworkSourceIDs: Set<String> = []
     let isPreview: Bool
 
     init(services: AppServices = .live, isPreview: Bool = false) {
@@ -132,15 +158,16 @@ final class AppModel: ObservableObject {
         duplicateSourceNames.contains(choice.name) ? "\(choice.name) · \(choice.id)" : choice.name
     }
 
-    var pinnedName: String? { sources.first { $0.id == pinnedID }.map(sourceLabel) }
-    var targetMissing: Bool { pinnedID != nil && pinnedName == nil }
-    var canEnable: Bool { pinnedName != nil && !configError }
+    private var pinnedChoice: InputChoice? { pinnedID.flatMap { sourcesByID[$0] } }
+    var pinnedName: String? { pinnedChoice.map(sourceLabel) }
+    var targetMissing: Bool { pinnedID != nil && pinnedChoice == nil }
+    var canEnable: Bool { pinnedChoice != nil && !configError }
     /// After skipping setup, the switch can pin the current source. A removed
     /// saved source must never silently fall back to a different keyboard.
     var resumeChoice: InputChoice? {
         let id = pinnedID ?? currentID
         guard !configError, !id.isEmpty else { return nil }
-        return sources.first { $0.id == id }
+        return sourcesByID[id]
     }
     var canToggleKeeping: Bool { !configError && (enabled || resumeChoice != nil) }
     var canQuickToggle: Bool {
@@ -170,7 +197,7 @@ final class AppModel: ObservableObject {
     }
     var runtimeState: RuntimeState {
         RuntimeState.resolve(config: Config(sourceID: pinnedID, enabled: enabled),
-                             currentID: currentID, targetAvailable: pinnedName != nil,
+                             currentID: currentID, targetAvailable: pinnedChoice != nil,
                              secureInput: secureInput, switching: switching || (enabled && automaticSwitching),
                              failed: manualWarning != nil || (enabled && automaticWarning != nil),
                              configurationError: configError, conflictPaused: conflictPaused)
@@ -182,7 +209,7 @@ final class AppModel: ObservableObject {
     var statusKey: String { runtimeState.localizationKey }
 
     func sourceIcon(for id: String) -> NSImage {
-        guard !id.isEmpty, artworkSourceIDs.contains(id) else { return MenuBarIcon.image }
+        guard !id.isEmpty, id == currentID || sourcesByID[id] != nil else { return MenuBarIcon.image }
         if let image = sourceArtwork[id] { return image }
         let image = MenuBarIcon.inputSourceImage(services.sourceIcon(id))
         sourceArtwork[id] = image
@@ -197,20 +224,45 @@ final class AppModel: ObservableObject {
         refresh()
     }
 
-    func start() {
-        if !isPreview {
-            Enforcer.shared.onUpdate = { [weak self] in self?.refresh() }
-            Enforcer.shared.onAutomaticOutcome = { [weak self] outcome in self?.receiveAutomaticOutcome(outcome) }
-            Enforcer.shared.start()
-        }
-        refresh()
-        refreshLogin()
-        if needsOnboarding && !configError { beginSetup() }
-        if enabled && !isPreview { Enforcer.shared.kick() }
+    /// The menu bar needs exactly one image when both presentations are
+    /// closed. Drop decoded artwork for any rows visited while scrolling.
+    func discardRowArtwork() {
+        guard sourceArtwork.count > 1 || sourceArtwork[currentID] == nil else { return }
+        let displayed = sourceArtwork[currentID]
+        sourceArtwork.removeAll(keepingCapacity: false)
+        sourceArtwork[currentID] = displayed
     }
 
-    /// Input-source notifications never launch a process or resize the window.
+    func start() {
+        if isPreview { refresh() }
+        else {
+            connect(to: Enforcer.shared)
+            Enforcer.shared.start()
+            Enforcer.shared.kick(reloadCatalog: true)
+        }
+        if needsOnboarding && !configError { prepareSetup() }
+        else { refreshLogin() }
+    }
+
+    /// The UI and background check sample the same configuration, current
+    /// source and secure-input state. Mutations still revalidate immediately.
+    func connect(to enforcer: Enforcer) {
+        enforcer.onPoll = { [weak self] reloadCatalog in self?.refresh(reloadCatalog: reloadCatalog) }
+        enforcer.onUpdate = { [weak self] in _ = self?.refresh(reloadCatalog: false) }
+        enforcer.onAutomaticOutcome = { [weak self] outcome in
+            guard let self else { return }
+            // A failed lookup can precede the catalog notification.
+            if outcome == .missingSource && !self.targetMissing { self.refresh() }
+            self.applyAutomaticOutcome(outcome)
+        }
+    }
+
+    /// Explicit refreshes and validation of a user selection always read the latest catalog.
     func refresh() {
+        _ = refresh(reloadCatalog: true)
+    }
+
+    private func refresh(reloadCatalog: Bool) -> EnforcementObservation {
         let metadataEnabled = services.diagnosticMetadataEnabled()
         if diagnosticMetadataEnabled != metadataEnabled { diagnosticMetadataEnabled = metadataEnabled }
         let previousTarget = pinnedID
@@ -220,7 +272,7 @@ final class AppModel: ObservableObject {
             let config = try services.load()
             needsOnboarding = config.needsOnboarding
             let code = L10n.normalized(config.language)
-            L10n.languageCode = code
+            if L10n.languageCode != code { L10n.languageCode = code }
             if language != code { language = code }
             if pinnedID != config.sourceID { pinnedID = config.sourceID }
             if enabled != config.enabled { enabled = config.enabled }
@@ -232,27 +284,27 @@ final class AppModel: ObservableObject {
         if previousTarget != pinnedID || wasEnabled != enabled || configError {
             // An external pause or target change also invalidates late manual callbacks.
             request += 1
-            switching = false
+            if switching { switching = false }
             manualWarning = nil
             automaticWarning = nil
         }
         if wasEnabled && !enabled { services.cancelSwitch() }
-        let choices = services.choices()
-        let catalogChanged = sources != choices
         let current = services.current()
-        artworkSourceIDs = Set(choices.map(\.id)).union([current.id])
-        if catalogChanged {
-            sourceArtwork.removeAll()
-            // Keep identical names distinguishable even when a filter leaves only one match.
-            var names: Set<String> = []
-            duplicateSourceNames.removeAll()
-            for choice in choices where !names.insert(choice.name).inserted { duplicateSourceNames.insert(choice.name) }
-            sources = choices
-        } else {
-            sourceArtwork = sourceArtwork.filter { artworkSourceIDs.contains($0.key) }
+        let now = services.uptime()
+        // Catalog notifications and opening either panel call refreshSourceArtwork.
+        // Also refresh at wake, on a new target/current source, and periodically
+        // in case macOS missed a notification. Missing targets keep fast recovery.
+        if reloadCatalog || current.id != currentID || current.name != currentName || previousTarget != pinnedID
+            || now >= nextCatalogCheck || (enabled && (!wasEnabled || sources.isEmpty || missingSourceMayHaveReturned)) {
+            let choices = services.choices()
+            nextCatalogCheck = now + 60
+            if sources != choices { sources = choices }
         }
         if currentName != current.name { currentName = current.name }
-        if currentID != current.id { currentID = current.id }
+        if currentID != current.id {
+            if sourcesByID[currentID] == nil { sourceArtwork.removeValue(forKey: currentID) }
+            currentID = current.id
+        }
         let icon = sourceIcon(for: current.id)
         if currentSourceIcon !== icon { currentSourceIcon = icon }
         let secure = services.secureInput()
@@ -269,6 +321,19 @@ final class AppModel: ObservableObject {
             if manualWarning?.outcome == .secureInput { manualWarning = nil }
             if automaticWarning?.outcome == .secureInput { automaticWarning = nil }
         }
+        updateNoticesAndDiagnostics()
+        return EnforcementObservation(config: Config(sourceID: pinnedID, enabled: enabled),
+                                      currentID: current.id, secureInput: secure, targetMissing: targetMissing)
+    }
+
+    // Probe just the saved identifier instead of enumerating every keyboard
+    // on each tick while a user has an uninstalled input method pinned.
+    private var missingSourceMayHaveReturned: Bool {
+        guard targetMissing, let pinnedID else { return false }
+        return services.sourceAvailable?(pinnedID) ?? true
+    }
+
+    private func updateNoticesAndDiagnostics() {
         var messages: [PanelNotice] = []
         if configError { messages.append(PanelNotice(id: .configuration, message: L10n.text("warn.config"))) }
         else {
@@ -285,20 +350,31 @@ final class AppModel: ObservableObject {
         }
         if notices != messages { notices = messages }
         services.recordDiagnostics(DiagnosticSnapshot(state: runtimeState, secureInput: secureInput,
-            keepingEnabled: enabled, targetAvailable: pinnedName != nil,
+            keepingEnabled: enabled, targetAvailable: pinnedChoice != nil,
             currentMatchesTarget: currentID == pinnedID, configurationError: configError))
     }
 
     func receiveAutomaticOutcome(_ outcome: SwitchOutcome) {
         refresh()
+        applyAutomaticOutcome(outcome)
+    }
+
+    // The enforcer has already delivered the latest observation before this
+    // callback. Only republish notices if the warning state actually changed.
+    private func applyAutomaticOutcome(_ outcome: SwitchOutcome) {
         guard enabled, let target = pinnedID, !configError else { return }
         switch outcome {
         case .success:
-            if currentID == target { clearSwitchWarnings() }
+            guard currentID == target, manualWarning != nil || automaticWarning != nil else { return }
+            clearSwitchWarnings()
         case .busy: return
-        default: automaticWarning = SwitchWarning(outcome: outcome)
+        case .secureInput where !secureInput: return
+        case .missingSource where targetMissing: return
+        default:
+            guard automaticWarning?.outcome != outcome else { return }
+            automaticWarning = SwitchWarning(outcome: outcome)
         }
-        refresh()
+        updateNoticesAndDiagnostics()
     }
 
     private func clearSwitchWarnings() {
@@ -307,16 +383,23 @@ final class AppModel: ObservableObject {
     }
 
     func refreshLogin() {
-        guard !loginBusy else { return }
-        if isPreview { loginEnabled = services.loginEnabled(); return }
+        guard !loginBusy, !checkingLogin else { return }
+        if isPreview {
+            let enabled = services.loginEnabled()
+            if loginEnabled != enabled { loginEnabled = enabled }
+            return
+        }
+        checkingLogin = true
         loginRefresh += 1
         let token = loginRefresh
         let check = services.loginEnabled
         DispatchQueue.global(qos: .utility).async { [weak self] in
             let enabled = check()
             DispatchQueue.main.async {
-                guard let self, !self.loginBusy, token == self.loginRefresh else { return }
-                self.loginEnabled = enabled
+                guard let self else { return }
+                self.checkingLogin = false
+                guard !self.loginBusy, token == self.loginRefresh else { return }
+                if self.loginEnabled != enabled { self.loginEnabled = enabled }
             }
         }
     }
@@ -331,11 +414,11 @@ final class AppModel: ObservableObject {
                 try services.save(config)
             }
             saveErrorDetail = nil
-            refresh()
+            _ = refresh(reloadCatalog: false)
             return true
         } catch {
             saveErrorDetail = error.localizedDescription
-            refresh()
+            _ = refresh(reloadCatalog: false)
             return false
         }
     }
@@ -345,7 +428,7 @@ final class AppModel: ObservableObject {
         // The source can be removed while the panel is open, before the next notification.
         // Validate against the current catalog before committing a new target.
         refresh()
-        guard !id.isEmpty, sources.contains(where: { $0.id == id }), !configError else { return false }
+        guard !id.isEmpty, sourcesByID[id] != nil, !configError else { return false }
         // A real source selection always means keep this source. Publish both values
         // together so enforcement never observes a new target with the old mode.
         guard update({ $0.sourceID = id; $0.enabled = true }) else { return false }
@@ -357,10 +440,10 @@ final class AppModel: ObservableObject {
         let wasEnabled = enabled
         guard update({ $0.enabled = false }) else { return }
         request += 1
-        switching = false
+        if switching { switching = false }
         clearSwitchWarnings()
         if !wasEnabled { services.cancelSwitch() }
-        refresh()
+        updateNoticesAndDiagnostics()
     }
 
     func retry() {
@@ -376,11 +459,13 @@ final class AppModel: ObservableObject {
         switching = true
         services.apply { [weak self] outcome in
             guard let self, token == self.request else { return }
-            self.refresh()
+            _ = self.refresh(reloadCatalog: outcome == .missingSource)
             guard token == self.request, self.pinnedID == target else { return }
             self.switching = false
-            self.manualWarning = outcome == .success ? nil : SwitchWarning(outcome: outcome)
-            self.refresh()
+            if outcome != .success && (outcome != .secureInput || self.secureInput) {
+                self.manualWarning = SwitchWarning(outcome: outcome)
+            }
+            self.updateNoticesAndDiagnostics()
         }
     }
 
@@ -390,10 +475,25 @@ final class AppModel: ObservableObject {
 
     func setDiagnosticMetadataEnabled(_ enabled: Bool) {
         services.setDiagnosticMetadataEnabled(enabled)
-        refresh()
+        _ = refresh(reloadCatalog: false)
     }
 
-    var setupSourceName: String? { sources.first { $0.id == setupSourceID }?.name }
+    /// The window and menu-bar panel share one request and a retryable error.
+    func openDiagnosticLogs() {
+        guard logFolder != .opening else { return }
+        logFolder = .opening
+        services.openLogFolder { [weak self] success in
+            guard let self, self.logFolder == .opening else { return }
+            self.logFolder = success ? .idle : .failed
+            if !success && !self.isPreview {
+                NSAccessibility.post(element: NSApplication.shared, notification: .announcementRequested,
+                                     userInfo: [.announcement: L10n.text("warn.diagnostic-logs"),
+                                                .priority: NSAccessibilityPriorityLevel.high.rawValue])
+            }
+        }
+    }
+
+    var setupSourceName: String? { setupSourceID.flatMap { sourcesByID[$0]?.name } }
     var isInitialSetup: Bool { needsOnboarding }
     var canFinishSetup: Bool { setupSourceName != nil && !configError && !loginBusy }
 
@@ -401,13 +501,17 @@ final class AppModel: ObservableObject {
     func confirmSetupChoice(_ id: String) {
         guard showsOnboarding, setupStep == 0, !loginBusy else { return }
         refresh()
-        guard !configError, !id.isEmpty, sources.contains(where: { $0.id == id }) else { return }
+        guard !configError, !id.isEmpty, sourcesByID[id] != nil else { return }
         setupSourceID = id
         setupStep = 1
     }
 
     func beginSetup() {
         refresh()
+        prepareSetup()
+    }
+
+    private func prepareSetup() {
         guard !configError else { return }
         setupStep = 0
         setupSourceID = pinnedID
@@ -437,7 +541,7 @@ final class AppModel: ObservableObject {
             $0.onboardingCompleted = true
         }) else { return }
         request += 1
-        switching = false
+        if switching { switching = false }
         showsOnboarding = false
         if keep { apply() }
         if let login { setLogin(login) }
@@ -456,12 +560,12 @@ final class AppModel: ObservableObject {
         }
         let finish: ((Bool, String?)) -> Void = { [weak self] result in
             guard let self else { return }
-            self.loginEnabled = result.0
+            if self.loginEnabled != result.0 { self.loginEnabled = result.0 }
             self.loginBusy = false
             if let error = result.1 {
                 self.loginErrorDetail = error
             }
-            self.refresh()
+            _ = self.refresh(reloadCatalog: false)
         }
         if isPreview { finish(work()) }
         else {

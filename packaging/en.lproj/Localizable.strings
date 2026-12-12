@@ -1,5 +1,6 @@
 "app.name" = "KeyPin";
 "ui.diagnostic-logs" = "Open Diagnostic Logs…";
+"ui.logs-retention" = "On this Mac · Up to 7 days · 1.5 MiB max";
 "panel.diagnostic-metadata" = "Include app identifiers";
 "warn.diagnostic-cleanup" = "App identifier recording is off, but older identifiers could not be removed from every log file. Check the logs folder before sharing files.";
 "panel.diagnostic-metadata-help" = "Off by default. Logs app IDs and PIDs during secure input. Turn off to remove them from existing logs.";
@@ -74,6 +75,7 @@
 "ui.how-body" = "Option-click the menu bar icon to pause or resume a pin. Pause to switch freely. Resume to restore your choice. KeyPin waits during secure input.";
 "ui.shortcut-toggle" = "Pause or resume in the panel";
 "ui.shortcut-select" = "Navigate and choose";
+"ui.shortcut-clear" = "Clear search or go back";
 "ui.target" = "Selected source";
 "ui.current-badge" = "Current";
 "state.setup" = "Not set up";
@@ -94,6 +96,7 @@
 
 "setup.progress" = "Step %d of 2";
 "setup.choose-title" = "Choose an input source";
+"setup.example-key" = "文";
 "setup.choose-body" = "KeyPin restores your choice when you switch apps.";
 "setup.keep" = "Pin this source now";
 "setup.keep-caption" = "Switch now and keep this source across apps.";
@@ -129,6 +132,7 @@
 
 "ui.keep" = "Pin input source";
 "ui.keep-caption" = "Switch back when you change apps";
+"ui.active-source" = "Keeping %@";
 "ui.pause" = "Pause without switching input sources";
 "ui.resume" = "Resume pinning";
 "ui.resume-source" = "Paused · %@ saved";
@@ -139,6 +143,10 @@
 "ui.switching-to" = "Switching to %@";
 "ui.waiting-for" = "Waiting for %@";
 "ui.choose-hint" = "Choose a source to switch to it and keep it";
+"ui.switch-and-keep" = "Switch and Pin";
+"ui.pinned" = "Pinned";
+"ui.pin-this" = "Pin This Source";
+"ui.select-source" = "Select Input Source";
 "ui.secure-resume" = "Waiting for secure input to end";
 "warn.missing-short" = "Source missing. Choose another.";
 "ui.diagnostics" = "Privacy & Diagnostics";

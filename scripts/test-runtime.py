@@ -22,6 +22,8 @@ def run(arguments, expected=0):
 binary = args.app / "Contents/MacOS/keypin"
 assert b"keypin status" in run([binary, "--help"])
 run([args.app / "Contents/Helpers/KeyPin Focus Helper.app/Contents/MacOS/keypin-focus", "--help"], expected=64)
+run([args.preview / "Contents/Helpers/KeyPin Focus Helper.app/Contents/MacOS/keypin-focus",
+     "focus", "demo.preview", "--automatic"], expected=64)
 preview = args.preview / "Contents/MacOS/keypin"
 count = 0
 for language in ("zh-Hans", "zh-Hant", "en", "ja", "ko"):
@@ -31,4 +33,4 @@ for language in ("zh-Hans", "zh-Hant", "en", "ja", "ko"):
             assert b"PASS: preview window rendered" in output
             count += 1
 print(json.dumps({"passed": True, "macOS": platform.mac_ver()[0], "architecture": platform.machine(),
-                  "cli": True, "helperRejectedCLI": True, "renderedLegacyWindows": count}))
+                  "cli": True, "helperRejectedCLI": True, "previewHelperInert": True, "renderedLegacyWindows": count}))

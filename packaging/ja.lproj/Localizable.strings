@@ -1,5 +1,6 @@
 "app.name" = "KeyPin";
 "ui.diagnostic-logs" = "診断ログを開く…";
+"ui.logs-retention" = "この Mac のみ · 最大 7 日間 · 上限 1.5 MiB";
 "panel.diagnostic-metadata" = "アプリ識別情報を記録";
 "warn.diagnostic-cleanup" = "アプリ識別情報の記録はオフになりましたが、一部の既存ログから削除できませんでした。共有前にログフォルダを確認してください。";
 "panel.diagnostic-metadata-help" = "初期設定はオフ。セキュア入力中のみアプリ ID と PID を記録し、オフにするとログから削除します。";
@@ -74,6 +75,7 @@
 "ui.how-body" = "固定後はメニューバーのアイコンを ⌥ クリックして一時停止・再開できます。再開すると前の選択に戻ります。セキュア入力中は待機します。";
 "ui.shortcut-toggle" = "メイン画面で一時停止・再開";
 "ui.shortcut-select" = "移動して選択";
+"ui.shortcut-clear" = "検索を消去または戻る";
 "ui.target" = "選択した入力ソース";
 "ui.current-badge" = "現在";
 "state.setup" = "未設定";
@@ -94,6 +96,7 @@
 
 "setup.progress" = "ステップ %d / 2";
 "setup.choose-title" = "入力ソースを選ぶ";
+"setup.example-key" = "あ";
 "setup.choose-body" = "アプリを切り替えると、選んだ入力ソースに戻ります。";
 "setup.keep" = "今すぐ固定する";
 "setup.keep-caption" = "今すぐ切り替えて、別のアプリでも使い続けます。";
@@ -129,6 +132,7 @@
 
 "ui.keep" = "入力ソースを固定";
 "ui.keep-caption" = "アプリを切り替えても自動で復元";
+"ui.active-source" = "%@ に固定中";
 "ui.pause" = "入力ソースを変えずに固定を一時停止";
 "ui.resume" = "入力ソースの固定を再開";
 "ui.resume-source" = "一時停止中 · 固定先 %@";
@@ -139,6 +143,10 @@
 "ui.switching-to" = "%@ に切り替え中";
 "ui.waiting-for" = "%@ への切り替え待ち";
 "ui.choose-hint" = "選択した入力ソースに切り替えて固定します";
+"ui.switch-and-keep" = "切り替えて固定";
+"ui.pinned" = "固定中";
+"ui.pin-this" = "この入力ソースを固定";
+"ui.select-source" = "この入力ソースを選択";
 "ui.secure-resume" = "セキュア入力の終了後に自動再開";
 "warn.missing-short" = "保存した入力ソースがありません。別の入力ソースを選んでください。";
 "ui.diagnostics" = "プライバシーと診断";

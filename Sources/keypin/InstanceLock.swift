@@ -7,38 +7,40 @@ final class InstanceLock {
 
     /// Observe the GUI's exclusive lock without creating a file or becoming its owner.
     static func isHeld(at url: URL) throws -> Bool {
-        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-        guard fd >= 0 else {
-            if errno == ENOENT { return false }
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        // A probe needs just one read-only descriptor. In particular, an
+        // absent GUI should not require opening or creating its directory.
+        guard let file = try AppFiles.openForReading(url.path) else { return false }
+        defer { close(file.fd) }
+        return try !tryLock(file.fd, mode: LOCK_SH)
+    }
+
+    func acquire(at url: URL, onContention: () -> Void = { usleep(1_000) }) throws -> Bool {
+        guard descriptor < 0 else { return false }
+        let folder = try AppFiles.openDirectory(url.deletingLastPathComponent(), create: true)
+        defer { close(folder) }
+        let fd = try AppFiles.openLock(url.lastPathComponent, in: folder)
+        defer { if descriptor != fd { close(fd) } }
+        // A simultaneous CLI status probe briefly holds a shared lock. Give
+        // it a chance to close before treating it as another GUI instance.
+        for attempt in 0...3 {
+            if try Self.tryLock(fd, mode: LOCK_EX) {
+                descriptor = fd
+                return true
+            }
+            if attempt < 3 { onContention() }
         }
-        defer { close(fd) }
-        var info = stat()
-        guard fstat(fd, &info) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
-        guard info.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
-        guard flock(fd, LOCK_SH | LOCK_NB) == 0 else {
-            let code = errno
-            if code == EWOULDBLOCK { return true }
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-        }
-        flock(fd, LOCK_UN)
         return false
     }
 
-    func acquire(at url: URL) throws -> Bool {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let fd = Darwin.open(url.path, O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
-        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+    private static func tryLock(_ fd: Int32, mode: Int32) throws -> Bool {
+        while flock(fd, mode | LOCK_NB) != 0 {
             let code = errno
-            close(fd)
+            if code == EINTR { continue }
             if code == EWOULDBLOCK { return false }
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+            throw AppFiles.error(code)
         }
-        descriptor = fd
         return true
     }
-    deinit { if descriptor >= 0 { flock(descriptor, LOCK_UN); close(descriptor) } }
+
+    deinit { if descriptor >= 0 { close(descriptor) } }
 }

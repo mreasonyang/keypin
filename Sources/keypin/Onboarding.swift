@@ -32,12 +32,7 @@ struct OnboardingView: View {
             .padding(.horizontal, 4)
         } else {
             VStack(spacing: 12) {
-                HStack(alignment: .bottom, spacing: -3) {
-                    LetterKey(letter: "A", size: 37).rotationEffect(.degrees(-12))
-                    PinKey(size: 53).zIndex(1)
-                    LetterKey(letter: "文", size: 37).rotationEffect(.degrees(12))
-                }
-                .padding(.bottom, 3)
+                SetupKeyboard()
                 introductionText
             }
             .frame(maxWidth: .infinity)
@@ -78,16 +73,16 @@ struct OnboardingView: View {
     }
 
     private var confirmation: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        let tone: PinTone = model.setupSourceName == nil ? .attention : .active
+        return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 if let id = model.setupSourceID, let name = model.setupSourceName {
                     SourceArtwork(image: model.sourceIcon(for: id), name: name, size: 38)
-                        .environment(\.colorScheme, .dark)
                 } else {
                     PinKey(state: .missingSource, size: 38)
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(L10n.text("ui.target")).font(.callout).foregroundStyle(PanelInk.onDeck)
+                    Text(L10n.text("ui.target")).secondaryLabel()
                     Text(model.setupSourceName ?? L10n.text("setup.source-gone"))
                         .font(.system(size: 16, weight: .semibold))
                         .lineLimit(2)
@@ -97,30 +92,23 @@ struct OnboardingView: View {
                         .accessibilityIdentifier("setup-target")
                     if let id = model.setupSourceID, let name = model.setupSourceName,
                        model.duplicateSourceNames.contains(name) {
-                        Text(id).font(.callout).foregroundStyle(PanelInk.onDeck)
+                        Text(id).font(.callout).foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle).help(id)
                     }
                 }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(.white)
-            .background { KeyboardDeck() }
+            .background { KeyboardDeck(tone: tone) }
             SettingsGroup {
-                SettingRow(icon: .pin, title: L10n.text("setup.keep"),
-                           caption: L10n.text(model.setupKeepEnabled ? "setup.keep-caption" : "setup.save-caption")) {
-                    Toggle(L10n.text("setup.keep"), isOn: $model.setupKeepEnabled)
-                        .panelSwitch()
-                        .accessibilityIdentifier("setup-keep")
-                }
+                SettingSwitch(icon: .pin, title: L10n.text("setup.keep"), id: "setup-keep",
+                              caption: L10n.text(model.setupKeepEnabled ? "setup.keep-caption" : "setup.save-caption"),
+                              isOn: $model.setupKeepEnabled)
                 InsetDivider()
-                SettingRow(icon: .login, title: L10n.text("panel.login"), caption: L10n.text("panel.login.caption")) {
-                    Toggle(L10n.text("panel.login"), isOn: Binding(
-                        get: { model.setupLoginRequested ?? model.loginEnabled },
-                        set: { model.setupLoginRequested = $0 }))
-                        .panelSwitch()
-                        .accessibilityIdentifier("setup-login")
-                }
+                SettingSwitch(icon: .login, title: L10n.text("panel.login"), id: "setup-login",
+                              caption: L10n.text("panel.login.caption"), isOn: Binding(
+                                get: { model.setupLoginRequested ?? model.loginEnabled },
+                                set: { model.setupLoginRequested = $0 }))
             }
             .disabled(!model.canFinishSetup)
             Label {
@@ -134,12 +122,28 @@ struct OnboardingView: View {
     }
 }
 
+/// The illustration shares the same physical keys as the picker. The
+/// examples follow the app language, including a system-selected language.
+private struct SetupKeyboard: View {
+    var body: some View {
+        HStack(alignment: .bottom, spacing: -3) {
+            LetterKey(letter: "A", size: 39).rotationEffect(.degrees(-12))
+            PinKey(size: 55).zIndex(1)
+            LetterKey(letter: L10n.text("setup.example-key"), size: 39).rotationEffect(.degrees(12))
+        }
+        .padding(.bottom, 4)
+        .accessibilityHidden(true)
+    }
+}
+
 /// Keep the confirmation action visible on short screens. Using the current
 /// source is explicit and still goes through confirmation before any writes.
 struct SetupActions: View {
     @ObservedObject var model: AppModel
     @Binding var search: SourceSearch
     let completed: () -> Void
+    @Environment(\.panelContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
 
     private var choice: InputChoice? {
         search.setupChoice(in: model.sources, draftID: model.setupSourceID, currentID: model.currentID)
@@ -174,14 +178,15 @@ struct SetupActions: View {
                     ForEach(0..<2) { step in
                         Capsule()
                             .fill(step <= model.setupStep ? PanelInk.gold : Color.primary.opacity(0.15))
-                            .frame(width: 23, height: 4)
+                            .frame(width: 26, height: 5)
+                            .overlay(Capsule().strokeBorder(Color.primary.opacity(contrast == .increased ? 0.65 : 0.14)))
                     }
                 }
                 .accessibilityHidden(true)
                 Text(L10n.format("setup.progress", model.setupStep + 1))
                     .font(.system(size: 11, weight: .medium))
                     .lineLimit(1).fixedSize()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(PanelInk.secondary(scheme, contrast))
                     .accessibilityIdentifier("setup-progress")
             }
             Spacer(minLength: 2)

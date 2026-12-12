@@ -15,8 +15,9 @@ contents = args.preview / "Contents"
 with (contents / "Info.plist").open("rb") as info:
     assert plistlib.load(info)["CFBundleIdentifier"] == "app.keypin.preview", "Build the isolated preview first"
 
-flows = ("active", "keys", "first", "first-keys", "first-refresh", "first-source-gone", "first-save-retry", "many", "settings",
-         "about-update-ready", "retry-success", "long-error", "delayed-switch", "secure")
+flows = ("active", "keys", "language", "lifecycle", "first-lifecycle", "first", "first-keys", "first-refresh",
+         "first-source-gone", "first-save-retry", "many", "settings",
+         "settings-logs", "about-update-ready", "retry-success", "long-error", "delayed-switch", "secure")
 languages = ("zh-Hans", "zh-Hant", "en", "ja", "ko")
 report = {}
 for language, theme, popover, flow in product(languages, ("light", "dark"), (False, True), flows):
@@ -31,7 +32,7 @@ for language, theme, popover, flow in product(languages, ("light", "dark"), (Fal
     assert result.returncode == 0 and f"PASS: preview controls {flow}" in result.stdout, \
         f"{name}: {result.stdout}\n{result.stderr}"
     report[name] = [line for line in result.stdout.splitlines()
-                    if line.startswith(("Pressed ", "Search ", "Shortcut "))]
+                    if line.startswith(("Pressed ", "Search ", "Shortcut ", "Reopened ", "Language "))]
     assert report[name], f"{name}: no control interactions"
     if len(report) % 16 == 0:
         print(f"Exercised {len(report)} UI flows", flush=True)

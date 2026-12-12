@@ -15,8 +15,8 @@ KEYPIN_PACKAGE_MODE=development bash scripts/package.sh
 python3 scripts/verify-package.py "$root/build/KeyPin.app" --architecture "${KEYPIN_ARCH:-$(uname -m)}"
 bash scripts/test-sparkle.sh "$root/build/KeyPin.app"
 "$root/build/KeyPin.app/Contents/MacOS/keypin" --help >/dev/null
-# A non-focus invocation proves the nested copy can load its framework and
-# refuses normal app/CLI entry points without touching configuration or input.
+# Only the nested executable can service focus requests. It must reject
+# normal app/CLI entry points without touching configuration or input.
 if "$root/build/KeyPin.app/Contents/Helpers/KeyPin Focus Helper.app/Contents/MacOS/keypin-focus" --help >/dev/null 2>&1; then
   echo 'Focus helper incorrectly accepted a normal CLI invocation' >&2
   exit 1

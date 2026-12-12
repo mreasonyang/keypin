@@ -16,6 +16,9 @@ struct AutomaticSwitchGuard {
     private var nextPause = Self.initialPause
     private var satisfiedSince: TimeInterval?
 
+    /// Without a prior automatic attempt there's no per-app budget to reset.
+    var hasHistory: Bool { !attempts.isEmpty || pausedUntil > 0 }
+
     mutating func updateContext(target: String?, enabled: Bool, appPID: Int32?) {
         guard enabled else { self = Self(); return }
         // nil represents our own UI/helper or an unavailable frontmost app. It must

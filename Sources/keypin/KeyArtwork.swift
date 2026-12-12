@@ -4,7 +4,13 @@ import SwiftUI
 enum KeyFinish { case graphite, ivory, gold, frost, peach }
 
 private struct KeyPress: EnvironmentKey { static let defaultValue = false }
+private struct KeyHover: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
+    var keyHovered: Bool {
+        get { self[KeyHover.self] }
+        set { self[KeyHover.self] = newValue }
+    }
+
     var keyPressed: Bool {
         get { self[KeyPress.self] }
         set { self[KeyPress.self] = newValue }
@@ -75,17 +81,8 @@ struct PinKey: View {
     var state: RuntimeState = .keeping
     var size: CGFloat = 40
 
-    private var finish: KeyFinish {
-        switch state {
-        case .keeping, .setup: return .gold
-        case .paused, .stopped: return .ivory
-        case .waiting, .switching, .secureInput: return .frost
-        case .missingSource, .error, .conflictPaused: return .peach
-        }
-    }
-
     var body: some View {
-        Keycap(finish: finish, size: size) {
+        Keycap(finish: PinTone(state).key, size: size) {
             Image(systemName: state == .paused ? "pin.slash" : state.symbol)
                 .font(.system(size: size * 0.44, weight: .semibold))
                 .rotationEffect(.degrees(state == .keeping ? 30 : 0))
@@ -114,16 +111,26 @@ struct SourceArtwork: View {
     let image: NSImage
     let name: String
     var size: CGFloat = 24
+    @Environment(\.colorScheme) private var scheme
+
+    nonisolated static func legend(for name: String) -> String? {
+        guard let start = name.firstIndex(where: { $0.isLetter || $0.isNumber }) else { return nil }
+        // Numbered layouts should remain distinguishable at a glance.
+        if name[start].isNumber { return String(name[start...].prefix(3).prefix(while: \.isNumber)) }
+        return String(name[start]).uppercased()
+    }
 
     var body: some View {
         Group {
-            if image === MenuBarIcon.image, let initial = name.first(where: { $0.isLetter || $0.isNumber }) {
-                LetterKey(letter: String(initial).uppercased(), size: size)
+            if image === MenuBarIcon.image, let text = Self.legend(for: name) {
+                LetterKey(letter: text, size: size)
             } else {
-                Image(nsImage: image)
-                    .renderingMode(image.isTemplate ? .template : .original)
-                    .resizable().scaledToFit()
-                    .frame(width: size * 22 / 24, height: size * 18 / 24)
+                Keycap(finish: scheme == .dark ? .graphite : .ivory, size: size) {
+                    Image(nsImage: image)
+                        .renderingMode(image.isTemplate ? .template : .original)
+                        .resizable().interpolation(.high).scaledToFit()
+                        .frame(width: size * 0.75, height: size * 0.66)
+                }
             }
         }
         .foregroundStyle(.primary)

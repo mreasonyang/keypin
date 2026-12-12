@@ -17,7 +17,7 @@ final class AutomationTests: XCTestCase {
         return Automation(services: AutomationServices(
             load: { try ConfigStore.loadChecked(from: path) },
             update: { try ConfigStore.mutate(in: path, edit: $0) },
-            choices: { [InputChoice(id: "abc", name: "ABC")] },
+            choice: { $0 == "abc" ? InputChoice(id: "abc", name: "ABC") : nil },
             current: { InputChoice(id: current, name: current.uppercased()) },
             running: { running }, secureInput: { secure }, loginEnabled: { true }
         ))

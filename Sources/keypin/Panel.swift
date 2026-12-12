@@ -53,7 +53,7 @@ struct Panel: View {
     private var width: CGFloat { inWindow ? PanelMetrics.windowWidth : PanelMetrics.popoverWidth }
     private var heightLimit: CGFloat { min(maximumHeight, screenHeight ?? maximumHeight) }
     private var showsMain: Bool { !model.showsOnboarding && page == .main }
-    private var modeHeight: CGFloat { showsMain ? 60 : 0 }
+    private var modeHeight: CGFloat { showsMain ? 62 : 0 }
     private var footerHeight: CGFloat {
         if model.showsOnboarding { return PanelMetrics.setupFooterHeight }
         return showsMain ? PanelMetrics.footerHeight : 0
@@ -74,17 +74,7 @@ struct Panel: View {
                     .frame(height: modeHeight)
                     .padding(.horizontal, PanelMetrics.padding)
             }
-            ViewThatFits(in: .vertical) {
-                content.fixedSize(horizontal: false, vertical: true)
-                PanelScroll(height: available) { content }
-                    .scrollIndicators(.visible)
-                    .accessibilityIdentifier("panel-overflow")
-                    .id(scrollIdentity)
-            }
-            .frame(maxHeight: available)
-            // A flexible frame here can lay out the adjacent controls beyond
-            // the intrinsic window bounds, even when sizeThatFits is correct.
-            .fixedSize(horizontal: false, vertical: true)
+            fittedContent
             if model.showsOnboarding {
                 SetupActions(model: model, search: $setupSearch) {
                     page = .main
@@ -109,6 +99,26 @@ struct Panel: View {
         .onChange(of: model.showsOnboarding) { _ in setupSearch = SourceSearch() }
         .onChange(of: model.notices) { _ in expandedNotices.removeAll() }
         .onPreferenceChange(NoticeHeight.self) { noticeHeight = $0 }
+    }
+
+    @ViewBuilder private var fittedContent: some View {
+        // A populated, notice-free picker has a bounded viewport. The only
+        // possible extra space is the search bar and padding (56 points).
+        // Do not build an outer scrolling copy of the same native editor.
+        if showsMain && !model.sources.isEmpty && visibleNotices.isEmpty && available >= 156 {
+            content.fixedSize(horizontal: false, vertical: true)
+        } else {
+            ViewThatFits(in: .vertical) {
+                content.fixedSize(horizontal: false, vertical: true)
+                PanelScroll(height: available) { content }
+                    .scrollIndicators(.visible)
+                    .accessibilityIdentifier("panel-overflow")
+                    .id(scrollIdentity)
+            }
+            .frame(maxHeight: available)
+            // Keep the adjacent fixed controls inside the hosting bounds.
+            .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     @ViewBuilder private var shortcuts: some View {
@@ -157,7 +167,7 @@ struct Panel: View {
 
     private var titleBar: some View {
         ZStack {
-            Text(title).font(.system(size: 14, weight: .semibold, design: .rounded))
+            Text(title).font(.system(size: 14, weight: .bold, design: .rounded))
                 .lineLimit(1).accessibilityAddTraits(.isHeader)
             HStack(spacing: 4) {
                 // Leave room for the traffic lights and macOS screen-sharing indicator.
@@ -287,6 +297,9 @@ private struct NoticeHeight: PreferenceKey {
 /// temporary failures describe what is actually happening in the two labels.
 struct KeepingControl: View {
     @ObservedObject var model: AppModel
+    @State private var hovered = false
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelContrast) private var contrast
 
     private var detail: String {
         if model.configError { return L10n.text("state.paused") }
@@ -298,9 +311,7 @@ struct KeepingControl: View {
             return L10n.text(model.targetMissing ? "warn.missing-short" : "ui.follow-system")
         case .secureInput: return L10n.text("ui.secure-resume")
         case .keeping:
-            if model.sources.count > PanelMetrics.visibleRows, let name = model.pinnedName {
-                return L10n.format("ui.pin-name", name)
-            }
+            if let name = model.pinnedName { return L10n.format("ui.active-source", name) }
             return L10n.text("ui.keep-caption")
         case .switching, .waiting:
             return L10n.format(model.runtimeState == .switching ? "ui.switching-to" : "ui.waiting-for",
@@ -311,36 +322,43 @@ struct KeepingControl: View {
 
     var body: some View {
         let state = model.runtimeState
+        let tone = PinTone(state)
+        let caption = detail
         let hint = L10n.text(model.enabled ? "ui.pause" : "ui.resume")
-        HStack(spacing: 10) {
-            PinKey(state: state)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(L10n.text("ui.keep")).font(.system(size: 15, weight: .semibold))
-                    .lineLimit(1)
-                    .accessibilityHidden(true) // The adjacent switch already announces this title.
-                // Keep two lines available in the narrow popover without
-                // moving the list as the state changes.
-                Text(detail).font(.system(size: 12)).foregroundStyle(PanelInk.onDeck)
-                    .lineLimit(2)
-                    .truncationMode(.middle)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier("pin-status")
+        HStack(spacing: 12) {
+            // As in Settings, the label accepts a click while the switch
+            // owns its drag, keyboard and VoiceOver actions.
+            HStack(spacing: 12) {
+                PinKey(state: state)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.text("ui.keep")).font(.system(size: 15, weight: .semibold))
+                        .lineLimit(1)
+                        .accessibilityHidden(true)
+                    Text(caption).font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(contrast == .increased ? Color.primary : tone.palette(scheme).ink)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("pin-status")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .help(detail)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { model.setKeeping(!model.enabled) }
+            .accessibilityElement(children: .contain)
+            .help(model.canToggleKeeping ? caption + "\n" + hint + "  ⇧⌘P" : caption)
             Toggle(L10n.text("ui.keep"), isOn: Binding(get: { model.enabled }, set: model.setKeeping))
-                .toggleStyle(.switch).labelsHidden()
-                .tint(PanelInk.gold)
-                .environment(\.colorScheme, .dark)
+                .toggleStyle(.switch).labelsHidden().controlSize(.regular).fixedSize()
                 .disabled(!model.canToggleKeeping)
-                .help(model.canToggleKeeping ? hint + "  ⇧⌘P" : detail)
+                .help(model.canToggleKeeping ? hint + "  ⇧⌘P" : caption)
                 .accessibilityLabel(L10n.text("ui.keep"))
-                .accessibilityHint(model.canToggleKeeping ? hint : detail)
+                .accessibilityHint(model.canToggleKeeping ? hint : caption)
                 .accessibilityIdentifier("keeping-enabled")
         }
-        .padding(.horizontal, 11)
+        .padding(.horizontal, 12)
         .frame(maxHeight: .infinity)
-        .background { KeyboardDeck() }
+        .onHover { hovered = $0 }
+        .background { KeyboardDeck(tone: tone, hovered: hovered && model.canToggleKeeping) }
     }
 }

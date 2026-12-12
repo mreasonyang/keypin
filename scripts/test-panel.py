@@ -13,6 +13,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--preview", type=Path, default=Path("build/KeyPin Preview.app"))
 parser.add_argument("--output", type=Path, default=Path("build/panel-review"))
 parser.add_argument("--accessibility", action="store_true", help="Check native accessibility roles, names, and state")
+parser.add_argument("--quick", action="store_true", help="Run a representative subset during development")
 args = parser.parse_args()
 contents = args.preview / "Contents"
 with (contents / "Info.plist").open("rb") as info:
@@ -21,6 +22,23 @@ args.output.mkdir(parents=True, exist_ok=True)
 
 
 def scenarios():
+    if args.quick:
+        yield "active", "zh-Hans", "light", "popover"
+        yield "paused", "zh-Hans", "light", "popover"
+        yield "secure", "zh-Hans", "light", "popover"
+        yield "artwork", "zh-Hans", "light"
+        yield "first-artwork", "ja", "dark", "popover"
+        yield "first", "ko", "dark"
+        yield "first-confirm", "zh-Hant", "light", "popover"
+        yield "settings", "en", "light", "popover", "short", "--expanded"
+        yield "settings-logs", "zh-Hans", "light", "popover", "--exercise"
+        yield "about-update-available", "en", "dark"
+        yield "long-error", "ja", "light", "short", "--expanded"
+        yield "many-200", "en", "light"
+        for query in ("ABC", "demo.abc", "demo.1", "no-match"):
+            yield "many", "en", "light", f"--query={query}"
+        yield "many-last", "ko", "dark", "popover"
+        return
     screens = ("active", "paused", "first", "first-confirm", "settings", "about-update-ready", "many-200")
     for language, theme, screen in product(("zh-Hans", "zh-Hant", "en", "ja", "ko"), ("light", "dark"), screens):
         yield screen, language, theme
@@ -36,6 +54,9 @@ def scenarios():
         for query in ("--query=ABC", "--query=no-match"):
             yield "many", language, theme, query
             yield "first-many", language, theme, "short", query
+        yield "many", language, theme, "--query=demo.abc"
+        yield "many", language, theme, "--query=squirrel"
+        yield "many", language, theme, "--query=demo.1"
     for screen in ("active", "first", "first-confirm", "many", "settings", "about-update-available"):
         yield screen, "zh-Hans", "reduced"
         yield screen, "en", "dark", "legacy"
@@ -62,6 +83,13 @@ def scenarios():
         yield "first-many", language, "light", "popover", "short"
         yield "active", language, "light", "popover", "--query=no-match"
         yield "active", language, "light", "popover", "--query=ABC"
+        yield "active", language, "light", "popover", "--query=demo.abc"
+        yield "settings-logs", language, "light", "popover", "--exercise"
+        yield "artwork", language, "dark", "popover"
+        yield "first-artwork", language, "light", "popover"
+    for theme in ("light", "dark"):
+        yield "artwork", "zh-Hans", theme
+        yield "first-artwork", "zh-Hans", theme
     for theme, screen in product(("light", "dark"), ("active", "first", "first-confirm", "settings",
                                                       "about-update-ready", "config-error", "many")):
         yield screen, "zh-Hans", theme, "contrast"
@@ -116,12 +144,16 @@ def audit(case, name, output, width, height):
         if node["role"] in ("AXButton", "AXCheckBox", "AXTextField", "AXLink", "AXMenuButton"):
             assert node["label"], f"{name}: unnamed {node['role']} ({node['id']})"
     filtered = any(option.startswith("--query=") for option in case)
-    if screen in ("active", "paused", "paused-missing", "secure", "config-error", "paused-long-name"):
+    if screen in ("active", "paused", "paused-missing", "secure", "config-error", "paused-long-name", "artwork"):
+        assert sum(node["role"] == "AXCheckBox" and node["label"] == localized["ui.keep"]
+                   for node in nodes) == 1, f"{name}: expected a single keeping switch"
         status = check("pin-status", "AXStaticText")
         assert status["value"], f"{name}: missing status explanation"
         if screen == "secure":
             assert status["value"] == localized["ui.secure-resume"], name
-        keeping = screen in ("active", "secure")
+        if screen in ("active", "artwork"):
+            assert status["value"] == localized["ui.active-source"].replace("%@", "鼠须管 · 简体中文"), name
+        keeping = screen in ("active", "secure", "artwork")
         check("keeping-enabled", "AXCheckBox", "ui.keep", screen not in ("paused-missing", "config-error"),
               "1" if keeping else "0")
         check("settings", "AXButton", "ui.preferences")
@@ -129,10 +161,10 @@ def audit(case, name, output, width, height):
         if filtered:
             check("source-search", "AXTextField", "ui.search")
             visible("clear-no-results" if "--query=no-match" in case else "source-demo.abc")
-        if screen in ("active", "secure") and not filtered:
+        if screen in ("active", "secure", "artwork") and not filtered:
             target = check("source-demo.squirrel", "AXButton")
             assert localized["ui.target"] in target["value"], name
-            assert (localized["ui.current-badge"] in target["value"]) == (screen == "active"), name
+            assert (localized["ui.current-badge"] in target["value"]) == (screen in ("active", "artwork")), name
             visible("source-demo.squirrel")
     if screen in ("many", "first-many", "many-200", "many-last", "long-error"):
         check("setup-search" if screen == "first-many" else "source-search", "AXTextField", "ui.search")
@@ -142,18 +174,32 @@ def audit(case, name, output, width, height):
         visible("source-refresh")
     if screen == "single":
         visible("clear-no-results" if "--query=no-match" in case else "source-demo.squirrel")
-    if "--query=ABC" in case:
+    if "--query=demo.abc" in case:
+        assert "demo.abc" in check("source-demo.abc", "AXButton")["label"], name
+    if "--query=squirrel" in case:
+        pinned = check("source-demo.squirrel", "AXButton")
+        assert "demo.squirrel" in pinned["label"], name
+        assert all(localized[k] in pinned["value"] for k in ("ui.target", "ui.current-badge")), name
+        assert "source-demo.abc" not in controls, name
+        visible("source-demo.squirrel")
+        visible("clear-source-filter")
+    if "--query=demo.1" in case:
+        for suffix in ("1", "10", "11", "12"):
+            row_id = "source-demo." + suffix
+            assert "demo." + suffix in check(row_id, "AXButton")["label"], name
+            visible(row_id)
+    if "--query=ABC" in case or "--query=demo.abc" in case:
         visible("filter-count")
         clear = visible("clear-source-filter")
         row = visible("source-demo.abc")
         assert row[1] + row[3] <= clear[1], f"{name}: search controls obscure the result"
-    if screen in ("first", "first-empty", "first-confirm", "first-long-confirm", "first-many", "first-source-gone"):
+    if screen in ("first", "first-empty", "first-confirm", "first-long-confirm", "first-many", "first-source-gone", "first-artwork"):
         check("setup-skip", "AXButton", "setup.skip")
         can_proceed = screen != "first-empty" and "--query=no-match" not in case
         if screen == "first-source-gone" and "--recover" not in case:
             can_proceed = False
         check("setup-next", "AXButton", enabled=can_proceed)
-        if screen.endswith("confirm"):
+        if screen.endswith("confirm") or screen == "first-artwork":
             check("setup-back", "AXButton", "ui.back")
             check("setup-keep", "AXCheckBox", "setup.keep", value="1")
             check("setup-login", "AXCheckBox", "panel.login", value="0")
@@ -162,6 +208,9 @@ def audit(case, name, output, width, height):
         check("language", "AXMenuButton", "panel.language")
         check("diagnostic-metadata", "AXCheckBox", "panel.diagnostic-metadata", value="0")
         assert ("shortcut-list" in controls) == ("--expanded" in case), name
+    if screen == "settings-logs":
+        check("diagnostic-logs", "AXButton", "ui.diagnostic-logs")
+        check("diagnostic-folder-error", "AXStaticText", value=localized["warn.diagnostic-logs"])
     if screen in ("about-update-ready", "about-update-available"):
         check("check-updates", "AXButton", "about.review" if screen.endswith("available") else "about.check")
         check("automatic-update-checks", "AXCheckBox", "about.automatic-checks", value="0")

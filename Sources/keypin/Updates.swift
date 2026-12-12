@@ -115,23 +115,30 @@ final class UpdateViewModel: ObservableObject {
     }
 
     func setAutomaticallyChecksForUpdates(_ enabled: Bool) {
-        guard state == .ready, let driver else { return }
+        guard state == .ready, let driver, driver.automaticallyChecksForUpdates != enabled else { return }
         driver.automaticallyChecksForUpdates = enabled
         refresh()
     }
 
     func setAutomaticallyDownloadsUpdates(_ enabled: Bool) {
-        guard state == .ready, let driver, driver.automaticallyChecksForUpdates else { return }
+        guard state == .ready, let driver, driver.automaticallyChecksForUpdates,
+              driver.automaticallyDownloadsUpdates != enabled else { return }
         driver.automaticallyDownloadsUpdates = enabled
         refresh()
     }
 
     private func refresh() {
         guard state == .ready, let driver else { return }
-        canCheckForUpdates = driver.canCheckForUpdates
-        automaticallyChecksForUpdates = driver.automaticallyChecksForUpdates
-        automaticallyDownloadsUpdates = driver.automaticallyDownloadsUpdates
-        pendingUpdateVersion = driver.pendingUpdateVersion
+        // Sparkle may notify several observers for one change. Publishing
+        // identical values invalidates every visible panel.
+        let canCheck = driver.canCheckForUpdates
+        let checks = driver.automaticallyChecksForUpdates
+        let downloads = driver.automaticallyDownloadsUpdates
+        let version = driver.pendingUpdateVersion
+        if canCheckForUpdates != canCheck { canCheckForUpdates = canCheck }
+        if automaticallyChecksForUpdates != checks { automaticallyChecksForUpdates = checks }
+        if automaticallyDownloadsUpdates != downloads { automaticallyDownloadsUpdates = downloads }
+        if pendingUpdateVersion != version { pendingUpdateVersion = version }
     }
 }
 
