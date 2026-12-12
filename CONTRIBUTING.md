@@ -44,6 +44,8 @@ KEYPIN_ARCH=universal ./scripts/ci.sh
 ./scripts/preview.sh paused-missing zh-Hant dark
 ./scripts/preview.sh duplicates en light
 ./scripts/preview.sh many-last en dark
+./scripts/preview.sh active zh-Hans dark popover contrast
+./scripts/preview.sh single ja light popover --query=no-match
 ./scripts/preview.sh many zh-Hans light --query=ABC
 ./scripts/preview.sh many en dark --query=no-match
 ./scripts/preview.sh active zh-Hans light --snapshot=/tmp/keypin-panel.png
@@ -53,18 +55,21 @@ KEYPIN_ARCH=universal ./scripts/ci.sh
 
 检查交互时，先在 `many-last` 确认末尾的已选行可见。用 ⌘F 搜索名称和 ID，检查一个结果或没有结果时面板高度稳定，↑ ↓ 只移动高亮，回车才确认。回到主面板后用 ⇧⌘P 或按住 ⌥ 点按菜单栏图标，验证暂停保留当前输入法，恢复时切回上次选择。再用 `first` 检查「使用当前输入法」只进入确认页，关闭立即保持后只保存目标。
 
-可选的完整界面检查会在当前 macOS 上渲染五种语言、浅色和深色、短屏幕、展开的帮助与错误、长列表及真实弹出面板。检查窗口宽高和过滤时的尺寸稳定性，截图和尺寸记录保存在 `build/panel-review/`，便于人工复查。需要有图形会话，旧版控件样式模拟不能替代在旧版 macOS 上运行。
+界面检查在当前 macOS 图形会话中渲染五种语言的原生窗口与菜单栏弹窗。覆盖浅色和深色、增强对比度、降低透明度、短屏幕、展开的帮助与错误、单项和长列表。检查窗口宽高、过滤前后的尺寸、关键控件在面板内的位置。截图、尺寸和操作记录默认保存在 `build/panel-review/`。
 
 ```sh
 ./scripts/preview.sh --build-only
 python3 scripts/test-panel.py --accessibility
+python3 scripts/test-ui-flows.py
 ```
+
+`test-ui-flows.py` 在两种外观、两种容器和五种语言下分别走完 14 条操作路径。它通过预览自身的辅助功能接口按下按钮和开关，向原生搜索框写入测试文本并发出编辑通知，调用当前窗口的 `performKeyEquivalent(with:)` 检查快捷键。每一步校验界面或内存服务状态。脚本不向系统发送按键，不需要全局辅助功能授权。可单独运行 `./scripts/preview.sh keys zh-Hans dark popover --walkthrough` 或 `./scripts/preview.sh first-refresh en light --walkthrough` 复查对应流程。
 
 调试预览使用内存服务，不访问用户配置、不切换输入法、不注册登录项。预览包使用独立身份，release 不含预览入口。状态还包括 `missing`、`empty`、`failure`、`first-many`、`first-save-error`、`first-login-error`。`first-confirm` 直接进入引导确认页，`long-error` 提供长错误提示和长列表。关于页预览不连接更新源。
 
 边界预览包括 `first-empty`、`first-refresh`（刷新后出现输入法）、`first-source-gone`（确认前移除，返回刷新可恢复）、`first-save-retry` / `save-retry`（首次保存失败后重试）、`config-error`、`settings-config-error`、`settings-login-error`、`settings-busy-completes`、`retry-success`、`long-name`、`first-long-name`、`many-200` 与 `delayed-switch`。延迟切换与登录忙碌预览在启动对应操作后约 15 秒完成，便于测试中途停用与恢复；这些场景不模拟真实系统故障。
 
-第四个参数可选 `compact`、`popover` 或 `short`：`compact` 在预览窗口中使用弹出面板布局，`popover` 打开真实菜单栏弹出面板，`short` 将高度上限设为 420 pt，便于检查小空间内的滚动与操作可达性。
+第四个参数起可以组合外观和布局选项。`compact` 在预览窗口中使用弹出面板布局，`popover` 打开真实菜单栏弹出面板，`short` 将高度上限设为 420 pt。`contrast` 为当前预览设置高对比度外观，第三个参数使用 `reduced` 可预览降低透明度的样式。两者均不修改系统偏好。
 
 本地化检查同时拒绝缺失键和未引用键。
 
@@ -72,7 +77,7 @@ python3 scripts/test-panel.py --accessibility
 
 打包校验读取每个 Mach-O 架构的最低系统版本，拒绝主程序、辅助程序或 Sparkle 组件高于应用声明的系统要求。源码测试、打包验证、已安装应用和真实跨 App 输入验收不能互相替代。
 
-使用 `--accessibility` 时，预览只读取自己窗口里提供给 macOS 辅助功能的控件，检查本地化名称、角色、开关值和禁用状态。`accessibility.json` 记录各场景可识别的控件数量。该检查无法判断 VoiceOver 实际朗读的顺序与发音。批量脚本还会通过内存服务触发保存失败、目标移除、重试和恢复，结果截图带有 `exercise` 或 `recover` 后缀。
+使用 `--accessibility` 时，预览只读取自己窗口里提供给 macOS 辅助功能的控件，检查本地化名称、角色、开关值和禁用状态。`accessibility.json` 记录各场景带标识的控件数量。该检查无法判断 VoiceOver 实际朗读的顺序与发音。批量脚本还会通过内存服务触发保存失败、目标移除、重试和恢复，结果截图带有 `exercise` 或 `recover` 后缀。
 
 ## 打包应用的隔离验收
 

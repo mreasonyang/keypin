@@ -45,6 +45,9 @@ enum Preview {
             if state == "first-login-error" { loginFailed = true; failed = true }
             if state == "paused" || state == "paused-long-name" { config.enabled = false; current = choices[0] }
             if state == "skipped" { config.sourceID = nil; config.enabled = false }
+            if state == "single" {
+                choices = [current]
+            }
             if state == "paused-missing" { config.sourceID = "missing"; config.enabled = false }
             if state == "duplicates" {
                 choices.append(InputChoice(id: "demo.other.abc", name: choices[0].name))
@@ -166,6 +169,7 @@ enum Preview {
         }
         controller.previewCompact = arguments.contains("compact")
         controller.previewReduced = appearance == "reduced"
+        controller.previewIncreasedContrast = arguments.contains("contrast")
         controller.previewLegacyAppearance = arguments.contains("legacy")
         controller.previewPopover = arguments.contains("popover")
         controller.previewHeight = arguments.contains("short") ? 420 : nil
@@ -175,31 +179,50 @@ enum Preview {
         }
         configureTransitions(state: state, store: store, model: controller.model)
         controller.launchMode = .explicitWindow
-        NSApplication.shared.appearance = NSAppearance(named: appearance == "dark" ? .darkAqua : .aqua)
+        let dark = appearance == "dark"
+        let name: NSAppearance.Name = controller.previewIncreasedContrast
+            ? (dark ? .accessibilityHighContrastDarkAqua : .accessibilityHighContrastAqua)
+            : (dark ? .darkAqua : .aqua)
+        NSApplication.shared.appearance = NSAppearance(named: name)
         let snapshot = arguments.first { $0.hasPrefix("--snapshot=") }.map { String($0.dropFirst("--snapshot=".count)) }
         // A single snapshot captures key-window colors. Batch smoke tests
         // stay in the background even when they also write snapshots.
-        controller.previewInBackground = arguments.contains("--smoke-test")
+        controller.previewInBackground = arguments.contains("--smoke-test") || arguments.contains("--walkthrough")
         let renderOnce = controller.previewInBackground || snapshot != nil
         let startsOnConfirmation = state == "first-confirm" || state == "first-long-confirm"
-        if startsOnConfirmation || renderOnce {
+        if startsOnConfirmation || state == "first-refresh" || renderOnce {
             // Exercise real window creation and layout on CI's older macOS runtime.
             // This entry point only exists in debug builds with in-memory services.
+            // Opening a popover performs one more catalog read after app launch.
+            // Arm refresh fixtures and drive controls only after that read.
+            let presented = controller.previewPopover ? NSPopover.didShowNotification : NSApplication.didFinishLaunchingNotification
             launchObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: .main
+                forName: presented, object: nil, queue: .main
             ) { _ in
                 DispatchQueue.main.async {
                     if let launchObserver { NotificationCenter.default.removeObserver(launchObserver) }
                     launchObserver = nil
+                    if state == "first-refresh" { store.pendingChoices = Store.standardChoices }
                     if startsOnConfirmation { controller.model.confirmSetupChoice("demo.squirrel") }
                     guard renderOnce else { return }
-                    let audit = arguments.contains("--accessibility")
+                    let walkthrough = arguments.contains("--walkthrough")
+                    let audit = arguments.contains("--accessibility") || walkthrough
                     if audit { PreviewAccessibility.prepare() }
-                    if arguments.contains("--exercise") {
-                        // Let the didFinishLaunching subscribers arm the catalog fixtures.
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                            exercise(state: state, model: controller.model, recover: arguments.contains("--recover"))
+                    if walkthrough {
+                        Task { @MainActor in
+                            do {
+                                try await PreviewWalkthrough(controller: controller, store: store).run(state)
+                                print("PASS: preview controls \(state)")
+                                exit(0)
+                            } catch {
+                                fputs("Preview controls \(state): \(error)\n", stderr)
+                                exit(8)
+                            }
                         }
+                        return
+                    }
+                    if arguments.contains("--exercise") {
+                        exercise(state: state, model: controller.model, recover: arguments.contains("--recover"))
                     }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
                         guard let view = controller.previewContentView, view.window?.isVisible == true,
@@ -357,15 +380,6 @@ enum Preview {
     }
 
     private static func configureTransitions(state: String, store: Store, model: AppModel) {
-        if state == "first-refresh" {
-            // Background-launched preview windows may never become key. Arm
-            // after launch finishes and its initial model reads have completed.
-            NotificationCenter.default.publisher(for: NSApplication.didFinishLaunchingNotification)
-                .first()
-                .receive(on: RunLoop.main)
-                .sink { [weak store] _ in store?.pendingChoices = Store.standardChoices }
-                .store(in: &store.subscriptions)
-        }
         if state == "first-source-gone" {
             model.$setupStep.filter { $0 == 1 }.first()
                 .sink { [weak store, weak model] _ in
