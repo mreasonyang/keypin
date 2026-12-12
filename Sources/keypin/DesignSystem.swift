@@ -11,6 +11,7 @@ enum PanelMetrics {
     static let settingInset: CGFloat = 41
     static let rowHeight: CGFloat = 40
     static let rowSpacing: CGFloat = 2
+    static let listFade: CGFloat = 13
     static let visibleRows = 6
     static let viewport = CGFloat(visibleRows) * (rowHeight + rowSpacing) + rowHeight / 2
 }
@@ -167,7 +168,7 @@ struct PanelScroll<Content: View>: View {
             LinearGradient(colors: [surface, surface.opacity(0)],
                            startPoint: edge == .top ? .top : .bottom,
                            endPoint: edge == .top ? .bottom : .top)
-                .frame(height: inGroup ? 13 : 11)
+                .frame(height: inGroup ? PanelMetrics.listFade : 11)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }

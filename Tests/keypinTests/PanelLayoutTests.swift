@@ -73,6 +73,19 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertEqual(long.width, veryLong.width, accuracy: 1)
     }
 
+    func testKeyboardNavigationCountsOnlyUnclippedRowsOutsideTheEdgeFades() {
+        func visible(y: CGFloat, height: CGFloat = 272) -> Range<Int> {
+            SourceList.visibleRows(content: CGRect(x: 0, y: y, width: 352, height: 8_398), height: height)
+        }
+        XCTAssertEqual(visible(y: 0), 0..<6)
+        XCTAssertEqual(visible(y: -0.5), 1..<6, "A row even partly above the top is clipped")
+        XCTAssertEqual(visible(y: -42), 2..<7, "The second row would be beneath the fade")
+        XCTAssertEqual(visible(y: -388), 10..<15)
+        XCTAssertEqual(visible(y: -8_126), 194..<200, "The last row can touch the bottom without a fade")
+        XCTAssertEqual(visible(y: -5, height: 100), 1..<2)
+        XCTAssertTrue(SourceList.visibleRows(content: .null, height: 272).isEmpty)
+    }
+
     @MainActor
     func testFilteringLongListToOneOrZeroResultsKeepsItsViewport() async {
         let choices = (0..<20).map { InputChoice(id: "filter.\($0)", name: "Keyboard \($0)") }

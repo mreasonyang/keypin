@@ -279,6 +279,14 @@ struct PreviewWalkthrough {
                 store.current.id == "demo.17" && model.pinnedID == "demo.17"
                     && searchField?.stringValue == "" && visibleSource("demo.17")
             }
+            try await search("ABC")
+            try await expect("A second search did not find ABC") {
+                control("filter-count") != nil && control("source-demo.abc") != nil
+            }
+            try searchCommand(#selector(NSResponder.cancelOperation(_:)))
+            try await expect("Escape did not restore the selected row in the expanded list") {
+                store.current.id == "demo.17" && searchField?.stringValue == "" && visibleSource("demo.17")
+            }
         case "settings-logs":
             try await press("diagnostic-logs")
             try await expect("The log folder error and retry action must be visible together") {

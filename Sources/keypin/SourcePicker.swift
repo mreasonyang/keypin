@@ -243,6 +243,8 @@ struct SourceList: View {
     var clear: () -> Void = {}
     let onSelect: (String) -> Void
     @Environment(\.colorScheme) private var scheme
+    @Namespace private var listViewport
+    @State private var visibleRows = 0..<0
 
     /// The height belongs to the unfiltered catalog, including zero-result searches.
     private func height(of count: Int) -> CGFloat {
@@ -255,6 +257,19 @@ struct SourceList: View {
         let id: String
         let results: [InputChoice]
         let height: CGFloat
+    }
+
+    /// Exclude partially clipped rows and the edge fades. Only publish a
+    /// new range when a complete row enters or leaves the viewport.
+    nonisolated static func visibleRows(content: CGRect, height: CGFloat) -> Range<Int> {
+        let step = PanelMetrics.rowHeight + PanelMetrics.rowSpacing
+        let top = content.minY < -1 ? PanelMetrics.listFade : 0
+        let bottom = content.maxY > height + 1 ? height - PanelMetrics.listFade : height
+        guard !content.isEmpty,
+              let first = Int(exactly: ceil((top - content.minY) / step)),
+              let end = Int(exactly: floor((bottom - content.minY + PanelMetrics.rowSpacing) / step)),
+              end > max(0, first) else { return 0..<0 }
+        return max(0, first)..<end
     }
 
     var body: some View {
@@ -298,15 +313,22 @@ struct SourceList: View {
                     .padding(.bottom, 44)
             } else if height(of: sources.count) > viewport {
                 ScrollViewReader { proxy in
-                    PanelScroll(height: listHeight, inGroup: true) { rows }
-                        // Allow the lazy stack to lay out new results first.
-                        // Rapid key repeats supersede unfinished scroll requests.
-                        .task(id: ScrollTarget(id: cursorID ?? selectedID ?? currentID,
-                                               results: sources, height: listHeight)) {
-                            await Task.yield()
-                            guard !Task.isCancelled else { return }
-                            reveal(using: proxy)
-                        }
+                    let space = listViewport
+                    let height = listHeight
+                    PanelScroll(height: height, inGroup: true) {
+                        rows.onGeometryChange(for: Range<Int>.self) { geometry in
+                            Self.visibleRows(content: geometry.frame(in: .named(space)), height: height)
+                        } action: { visibleRows = $0 }
+                    }
+                    .coordinateSpace(name: space)
+                    // Allow the lazy stack to lay out new results first.
+                    // Rapid key repeats supersede unfinished scroll requests.
+                    .task(id: ScrollTarget(id: cursorID ?? selectedID ?? currentID,
+                                           results: sources, height: height)) {
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        reveal(using: proxy)
+                    }
                 }
             } else {
                 rows.frame(height: listHeight, alignment: .top)
@@ -353,13 +375,16 @@ struct SourceList: View {
 
     private func reveal(using proxy: ScrollViewProxy) {
         let id = cursorID ?? selectedID ?? currentID
-        if sources.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .center) }
-        else if let first = sources.first { proxy.scrollTo(first.id, anchor: .top) }
+        if let index = sources.firstIndex(where: { $0.id == id }) {
+            if !visibleRows.contains(index) { proxy.scrollTo(id, anchor: .center) }
+        } else if let first = sources.first {
+            proxy.scrollTo(first.id, anchor: .top)
+        }
     }
 
     private var rows: some View {
         LazyVStack(spacing: PanelMetrics.rowSpacing) {
-            ForEach(sources) { source in row(source).id(source.id) }
+            ForEach(sources) { source in row(source) }
         }
     }
 
@@ -396,22 +421,14 @@ private struct SourceRow: View {
     var body: some View {
         let match = SourceMatch(source, terms: terms, alwaysShowsID: duplicate || featured)
         let label = match.showsID ? source.name + ", " + source.id : source.name
-        let states = [selected ? L10n.text("ui.target") : nil, current ? L10n.text("ui.current-badge") : nil]
+        let currentText = current ? L10n.text("ui.current-badge") : nil
+        let states = [selected ? L10n.text("ui.target") : nil, currentText]
         let hint = isSetup ? nil : (current ? featuredTitle : L10n.text("ui.choose-hint"))
         Button(action: action) {
-            Group {
-                if featured { spotlight(match) }
-                else { compactRow(match) }
-            }
-            .background { background }
-            .overlay {
-                if highlighted && enabled {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
-                        .allowsHitTesting(false)
-                }
-            }
-            .contentShape(Rectangle())
+            SourceRowLabel(source: source, icon: icon, selected: selected, highlighted: highlighted,
+                           currentText: currentText, featuredTitle: featured ? featuredTitle : nil,
+                           match: match, isSetup: isSetup, contrast: contrast, scheme: scheme, enabled: enabled)
+                .equatable()
         }
         .buttonStyle(PanelButtonStyle(.row))
         .help([source.name, source.id, hint].compactMap { $0 }.joined(separator: "\n"))
@@ -421,8 +438,41 @@ private struct SourceRow: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("source-" + source.id)
     }
+}
 
-    private func compactRow(_ match: SourceMatch) -> some View {
+/// Moving the cursor only changes the appearance of two rows. Keep button
+/// actions live and compare the complete visual inputs before recreating
+/// attributed text or keycaps for the other visible rows.
+private struct SourceRowLabel: View, Equatable {
+    let source: InputChoice
+    let icon: NSImage
+    let selected: Bool
+    let highlighted: Bool
+    let currentText: String?
+    let featuredTitle: String?
+    let match: SourceMatch
+    let isSetup: Bool
+    let contrast: ColorSchemeContrast
+    let scheme: ColorScheme
+    let enabled: Bool
+
+    var body: some View {
+        Group {
+            if let featuredTitle { spotlight(featuredTitle) }
+            else { compactRow }
+        }
+        .background { background }
+        .overlay {
+            if highlighted && enabled {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var compactRow: some View {
         HStack(spacing: 9) {
             SourceArtwork(image: icon, name: source.name)
             VStack(alignment: .leading, spacing: 1) {
@@ -435,14 +485,14 @@ private struct SourceRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if current { currentBadge }
+            if let currentText { currentBadge(currentText) }
             SourceIndicator(selected: selected, highlighted: highlighted && enabled, isSetup: isSetup)
         }
         .padding(.horizontal, 10)
         .frame(height: PanelMetrics.rowHeight)
     }
 
-    private func spotlight(_ match: SourceMatch) -> some View {
+    private func spotlight(_ title: String) -> some View {
         VStack(spacing: 7) {
             SourceArtwork(image: icon, name: source.name, size: 46)
             VStack(spacing: 3) {
@@ -453,10 +503,10 @@ private struct SourceRow: View {
             }
             .multilineTextAlignment(.center)
             HStack(spacing: 6) {
-                if current { currentBadge }
+                if let currentText { currentBadge(currentText) }
                 if selected { SourceIndicator(selected: true, highlighted: false, isSetup: isSetup) }
                 if enabled {
-                    Text(featuredTitle)
+                    Text(title)
                         .font(.system(size: 12, weight: .semibold))
                     if !isSetup { ShortcutKey(text: "↩") }
                 }
@@ -486,8 +536,8 @@ private struct SourceRow: View {
         return Text(value)
     }
 
-    private var currentBadge: some View {
-        Text(L10n.text("ui.current-badge"))
+    private func currentBadge(_ title: String) -> some View {
+        Text(title)
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(contrast == .increased ? Color.primary : (scheme == .dark ? .rgb(0xDCE1E9) : .rgb(0x454D59)))
             .padding(.horizontal, 7).frame(height: 19)
@@ -502,7 +552,7 @@ private struct SourceRow: View {
             shape.fill(PanelInk.selection(scheme))
                 .overlay(shape.strokeBorder(PanelInk.gold.opacity(contrast == .increased ? 1 : 0.32)))
         } else if highlighted && enabled {
-            shape.fill(Color.accentColor.opacity(featured ? 0.045 : 0.08))
+            shape.fill(Color.accentColor.opacity(featuredTitle != nil ? 0.045 : 0.08))
         }
     }
 }

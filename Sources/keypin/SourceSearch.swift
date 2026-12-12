@@ -120,7 +120,7 @@ final class SourceIndex {
 
 /// Locate highlights in the original strings, never by offsets in folded text
 /// (a single glyph can become several characters). Only visible rows do this.
-struct SourceMatch {
+struct SourceMatch: Equatable {
     typealias Match = Range<String.Index>
     let name: [Match]
     let identifier: [Match]
