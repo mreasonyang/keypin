@@ -1,0 +1,1473 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-13",
+  "branch": "feat/keypin-ux-redesign",
+  "sourceCommit": "abaf00c7c2b6c5a1565b9e20ded8e1799ac3de27",
+  "baselineCommit": "f0d70e800f8fc338fc8362bdea2cbf66ba140667",
+  "host": {
+    "macOS": "27.2.1",
+    "arch": "arm64",
+    "xcode": "Xcode 27.2",
+    "swift": "Apple Swift version 6.4.2"
+  },
+  "testResults": {
+    "arm64XCTest": {
+      "total": 271,
+      "passed": 270,
+      "failures": 0,
+      "skipped": 1,
+      "reason": "Preexisting secure input. Native enable/disable cycle skipped."
+    },
+    "x86_64XCTest": {
+      "architecture": "x86_64",
+      "buildExitCode": 0,
+      "testExitCode": 1,
+      "tests": 0,
+      "skipped": 0,
+      "failures": 0,
+      "unexpected": 0,
+      "failingTests": [],
+      "runnerArchitectureMismatch": false,
+      "rosettaUnavailable": true,
+      "passed": false
+    },
+    "localizations": {
+      "languages": 5,
+      "keysPerLanguage": 161
+    },
+    "distributionScenarios": 5,
+    "packagingScenarios": 20,
+    "releasePreflightAndModes": 30,
+    "sparkleDisposableSignatureAndTamperRejection": true,
+    "developmentAppE2E": {
+      "universal": {
+        "passed": true,
+        "macOS": "27.2.1",
+        "architecture": "arm64",
+        "previous": "0.0.22 (23)",
+        "candidate": "0.0.23 (24)",
+        "concurrentToggles": 120,
+        "writersPerBatch": 6,
+        "migration": true,
+        "restart": true,
+        "launchd": true,
+        "privateFiles": true,
+        "preservedUnknownFields": true,
+        "idempotentSave": true,
+        "oversizedConfigPreserved": true,
+        "failedTogglePreserved": true,
+        "guiObservedCLIPause": true,
+        "recoveryAfterRepair": true,
+        "secureInputObserved": true,
+        "secureApplyRejected": true
+      },
+      "arm64": {
+        "passed": true,
+        "macOS": "27.2.1",
+        "architecture": "arm64",
+        "previous": "0.0.22 (23)",
+        "candidate": "0.0.23 (24)",
+        "concurrentToggles": 120,
+        "writersPerBatch": 6,
+        "migration": true,
+        "restart": true,
+        "launchd": true,
+        "privateFiles": true,
+        "preservedUnknownFields": true,
+        "idempotentSave": true,
+        "oversizedConfigPreserved": true,
+        "failedTogglePreserved": true,
+        "guiObservedCLIPause": true,
+        "recoveryAfterRepair": true,
+        "secureInputObserved": true,
+        "secureApplyRejected": true
+      }
+    },
+    "concurrentCLI": {
+      "intermediateCommit": "8fa66836a9d3bed49541e5fc82b758b6f3bb6385",
+      "candidateCommit": "abaf00c7c2b6c5a1565b9e20ded8e1799ac3de27",
+      "writersPerBatch": 6,
+      "context": "One exit 1 in an earlier Universal E2E batch. The original error code and commit status were not recorded. Follow-up stress runs did not reproduce that exit.",
+      "independentChecks": [
+        "Two deterministic tests showed a blocked concurrent edit during a source lookup on the older version.",
+        "With an unreadable GUI marker, a failed toggle had already written its setting in the older packaged app. The final package leaves settings intact.",
+        "Checked 14 synthetic error replies for unexpected diagnostic content."
+      ],
+      "pressureTest": "The two invocations for each binary used new isolated profiles. Never applied input changes. All batches ended with the original bytes and the GUI stopped. Host load varied. These timings are for diagnosis only.",
+      "separateRuns": {
+        "reference": {
+          "batches": 60,
+          "successfulToggles": 360,
+          "enabled": 180,
+          "disabled": 180,
+          "failedBatches": 0,
+          "rawSHA256": "830ff148df8dd51434bf994c0a37d956a082da2ab7927704ca74190264ba3632"
+        },
+        "reference-long": {
+          "batches": 200,
+          "successfulToggles": 1200,
+          "enabled": 600,
+          "disabled": 600,
+          "failedBatches": 0,
+          "rawSHA256": "d0fb8b2f01f44e03e0170d65dac31730bad78e8a646695b2f9ead6e693a3574a"
+        },
+        "candidate": {
+          "batches": 60,
+          "successfulToggles": 360,
+          "enabled": 180,
+          "disabled": 180,
+          "failedBatches": 0,
+          "rawSHA256": "9600368ce304f62ff4389f91345210dbfe818a2064e1f2c03191ff4afc9885c5"
+        },
+        "candidate-long": {
+          "batches": 200,
+          "successfulToggles": 1200,
+          "enabled": 600,
+          "disabled": 600,
+          "failedBatches": 0,
+          "rawSHA256": "ce7347750fda3ac665cfebe299622f38979781087489250b2aba6c19d533b547"
+        }
+      },
+      "totalCandidateTogglesIncludingE2E": 1800,
+      "totalCandidateBatchesIncludingE2E": 300
+    },
+    "acceleratedChecks": {
+      "allScans": 334080,
+      "allStates": {
+        "conflict_paused": 45360,
+        "error": 15120,
+        "keeping": 194400,
+        "missing_source": 15120,
+        "paused": 45360,
+        "secure_input": 15120,
+        "waiting": 15120
+      },
+      "mixedCycles": 15120,
+      "mixedDays": 7,
+      "mixedSelections": 136080,
+      "mixedTicks": 302400,
+      "passed": true,
+      "scope": "Simulated 2-second steps. Data and services are in memory. No live keyboard or wall-clock days.",
+      "steadyCatalogScans": 1440,
+      "steadySelections": 0,
+      "steadyTicks": 43200,
+      "steadyViewPublications": 0
+    },
+    "legacyStyleOnCurrentHost": {
+      "passed": true,
+      "macOS": "27.2.1",
+      "architecture": "arm64",
+      "cli": true,
+      "helperRejectedCLI": true,
+      "previewHelperInert": true,
+      "renderedLegacyWindows": 20
+    }
+  },
+  "nativeReview": {
+    "originalWindowComparison": {
+      "extractedPreviewMatchedCurrent": 7,
+      "revision": "085b0ae84804d931e11233f835a3b29b18c7a8d5",
+      "windowPairs": 7,
+      "matchedEarlierCaptures": [
+        "active",
+        "paused",
+        "secure",
+        "first",
+        "first-confirm",
+        "settings",
+        "about-update-ready"
+      ],
+      "indexSHA256": "5440dc4c5bb8cf6d0555047b208068fd7c7726308a8285da3a4bb7eec3dcc3d2"
+    },
+    "distinctScreenScenarios": 495,
+    "panelAlignment": {
+      "cases": 180,
+      "observations": 1440,
+      "routineCases": 100,
+      "headerMaxDeltaPt": 0,
+      "normalFrameMaxDeltaPt": 0,
+      "footerAnchorMaxDeltaPt": 0,
+      "alsoInMainScreens": 67,
+      "rawSHA256": "5de56430fdfd536057fafdbeb339ae1077d13425e8767aef8288e719f6954d8c",
+      "viewerSHA256": "aecfbf27a1b35fa6e7c8f1109d4fe4eee0cff3d3cd608dfca29833824f623339"
+    },
+    "longRunMemory": {
+      "earlierCommit": "3ca2568353b666781dee56aa203e897e4c2d5488",
+      "laterCommit": "abaf00c7c2b6c5a1565b9e20ded8e1799ac3de27",
+      "independentlyCompiledDebug": {
+        "earlier": {
+          "sourceFileSHA256": "433a44c1ea07f59eab3982af8aee91c77b261ced75a3397bb6a0ed6ac82e3413",
+          "measurements": {
+            "window": {
+              "checkpoints": {
+                "100": {
+                  "footprint": 32212072,
+                  "liveBytes": 12522992,
+                  "blocks": 78319,
+                  "windows": 1
+                },
+                "500": {
+                  "footprint": 33080424,
+                  "liveBytes": 12494640,
+                  "blocks": 76965,
+                  "windows": 1
+                },
+                "1000": {
+                  "footprint": 32195688,
+                  "liveBytes": 12642048,
+                  "blocks": 77047,
+                  "windows": 1
+                },
+                "1500": {
+                  "footprint": 32408680,
+                  "liveBytes": 12590736,
+                  "blocks": 76975,
+                  "windows": 1
+                },
+                "2000": {
+                  "footprint": 32474216,
+                  "liveBytes": 12684768,
+                  "blocks": 77090,
+                  "windows": 1
+                },
+                "2500": {
+                  "footprint": 32900200,
+                  "liveBytes": 12706640,
+                  "blocks": 77045,
+                  "windows": 1
+                }
+              },
+              "windowCounts": [
+                1
+              ],
+              "range500To2500": {
+                "liveBytes": [
+                  12101216,
+                  12825968
+                ],
+                "footprint": [
+                  31573096,
+                  33080424
+                ],
+                "blocks": [
+                  76284,
+                  77596
+                ]
+              },
+              "growthBytesPerCycle": 106.0,
+              "blockCountChange": 80
+            },
+            "popover": {
+              "checkpoints": {
+                "100": {
+                  "footprint": 59507816,
+                  "liveBytes": 13679760,
+                  "blocks": 90009,
+                  "windows": 4
+                },
+                "500": {
+                  "footprint": 56427624,
+                  "liveBytes": 14494368,
+                  "blocks": 108214,
+                  "windows": 4
+                },
+                "1000": {
+                  "footprint": 55837800,
+                  "liveBytes": 15593760,
+                  "blocks": 132766,
+                  "windows": 4
+                },
+                "1500": {
+                  "footprint": 56869992,
+                  "liveBytes": 16766176,
+                  "blocks": 157307,
+                  "windows": 4
+                },
+                "2000": {
+                  "footprint": 58737768,
+                  "liveBytes": 18040768,
+                  "blocks": 181795,
+                  "windows": 4
+                },
+                "2500": {
+                  "footprint": 59966568,
+                  "liveBytes": 19066112,
+                  "blocks": 206293,
+                  "windows": 4
+                }
+              },
+              "windowCounts": [
+                4
+              ],
+              "range500To2500": {
+                "liveBytes": [
+                  14494368,
+                  19066112
+                ],
+                "footprint": [
+                  55559272,
+                  59966568
+                ],
+                "blocks": [
+                  108214,
+                  206293
+                ]
+              },
+              "growthBytesPerCycle": 2285.872,
+              "blockCountChange": 98079
+            }
+          }
+        },
+        "later": {
+          "sourceFileSHA256": "ac0999f04effd2187f253c14d6e47a57e222aef09d1089505e7ffe29c828c54e",
+          "measurements": {
+            "window": {
+              "checkpoints": {
+                "100": {
+                  "footprint": 31704168,
+                  "liveBytes": 12527232,
+                  "blocks": 78435,
+                  "windows": 1
+                },
+                "500": {
+                  "footprint": 31556712,
+                  "liveBytes": 12567344,
+                  "blocks": 77272,
+                  "windows": 1
+                },
+                "1000": {
+                  "footprint": 31769704,
+                  "liveBytes": 12193872,
+                  "blocks": 76370,
+                  "windows": 1
+                },
+                "1500": {
+                  "footprint": 31933544,
+                  "liveBytes": 12661424,
+                  "blocks": 76975,
+                  "windows": 1
+                },
+                "2000": {
+                  "footprint": 31802472,
+                  "liveBytes": 12563376,
+                  "blocks": 76968,
+                  "windows": 1
+                },
+                "2500": {
+                  "footprint": 31753320,
+                  "liveBytes": 12640336,
+                  "blocks": 77024,
+                  "windows": 1
+                }
+              },
+              "windowCounts": [
+                1
+              ],
+              "range500To2500": {
+                "liveBytes": [
+                  11890928,
+                  12793168
+                ],
+                "footprint": [
+                  31048808,
+                  32441448
+                ],
+                "blocks": [
+                  75670,
+                  77979
+                ]
+              },
+              "growthBytesPerCycle": 36.496,
+              "blockCountChange": -248
+            },
+            "popover": {
+              "checkpoints": {
+                "100": {
+                  "footprint": 60851304,
+                  "liveBytes": 13568592,
+                  "blocks": 85490,
+                  "windows": 4
+                },
+                "500": {
+                  "footprint": 53822568,
+                  "liveBytes": 13545104,
+                  "blocks": 84190,
+                  "windows": 4
+                },
+                "1000": {
+                  "footprint": 54559848,
+                  "liveBytes": 13628160,
+                  "blocks": 84162,
+                  "windows": 4
+                },
+                "1500": {
+                  "footprint": 52577384,
+                  "liveBytes": 13680720,
+                  "blocks": 84263,
+                  "windows": 4
+                },
+                "2000": {
+                  "footprint": 53478504,
+                  "liveBytes": 13739008,
+                  "blocks": 84307,
+                  "windows": 4
+                },
+                "2500": {
+                  "footprint": 54232168,
+                  "liveBytes": 13812064,
+                  "blocks": 84348,
+                  "windows": 4
+                }
+              },
+              "windowCounts": [
+                4
+              ],
+              "range500To2500": {
+                "liveBytes": [
+                  13545104,
+                  13823904
+                ],
+                "footprint": [
+                  52446312,
+                  55034984
+                ],
+                "blocks": [
+                  84135,
+                  84531
+                ]
+              },
+              "growthBytesPerCycle": 133.48,
+              "blockCountChange": 158
+            }
+          }
+        }
+      },
+      "extractedArchive": {
+        "rawSHA256": "154923a3810f1160792fc337de6f922fc0cf1895c42f93395abcb36e455bb9ca",
+        "measurements": {
+          "checkpoints": {
+            "100": {
+              "footprint": 29836392,
+              "liveBytes": 11859504,
+              "blocks": 78555,
+              "windows": 4
+            },
+            "500": {
+              "footprint": 29574248,
+              "liveBytes": 11806032,
+              "blocks": 77254,
+              "windows": 4
+            },
+            "1000": {
+              "footprint": 29820008,
+              "liveBytes": 11864832,
+              "blocks": 77161,
+              "windows": 4
+            },
+            "1500": {
+              "footprint": 30114920,
+              "liveBytes": 11936896,
+              "blocks": 77179,
+              "windows": 4
+            },
+            "2000": {
+              "footprint": 30327912,
+              "liveBytes": 11971312,
+              "blocks": 77159,
+              "windows": 4
+            },
+            "2500": {
+              "footprint": 30557288,
+              "liveBytes": 12040304,
+              "blocks": 77207,
+              "windows": 4
+            }
+          },
+          "windowCounts": [
+            4
+          ],
+          "range500To2500": {
+            "liveBytes": [
+              11806032,
+              12152992
+            ],
+            "footprint": [
+              29508712,
+              30655592
+            ],
+            "blocks": [
+              77149,
+              78519
+            ]
+          },
+          "growthBytesPerCycle": 117.136,
+          "blockCountChange": -47
+        }
+      },
+      "appKitClassCountExperiment": {
+        "reused": {
+          "counts": [
+            {
+              "cycle": 50,
+              "NSKeyValueDependency": 1123,
+              "NSKeyValueDependencyContext": 639
+            },
+            {
+              "cycle": 300,
+              "NSKeyValueDependency": 5123,
+              "NSKeyValueDependencyContext": 3389
+            }
+          ],
+          "zeroLeaksFromLeaksUtilityAtBothCheckpoints": true
+        },
+        "replaced": {
+          "counts": [
+            {
+              "cycle": 50,
+              "NSKeyValueDependency": 380,
+              "NSKeyValueDependencyContext": 127
+            },
+            {
+              "cycle": 300,
+              "NSKeyValueDependency": 380,
+              "NSKeyValueDependencyContext": 127
+            }
+          ],
+          "zeroLeaksFromLeaksUtilityAtBothCheckpoints": true
+        }
+      },
+      "scope": "The 2500-cycle comparison uses separate debug compilations of the two revisions. The earlier version adds the same heap statistics and raises the test cap. The 500-cycle variations and the 50/300 AppKit class counts are exploratory controls on the earlier revision. Only aggregate object counts from the test process are used. The archive run uses the actual extracted ZIP. Heap statistics can themselves affect footprint. No claim of zero leaks.",
+      "repeatPresentationCost": {
+        "scope": "Japanese dark menu-bar preview. Includes startup, simulated search, close and reopen, and validation. No heap statistics. Each 100-cycle process is one sample. Twenty warm-up cycles in separate processes per build.",
+        "median": {
+          "previous": {
+            "cpuMsPerCycle": 48.425205,
+            "elapsedMsPerCycle": 73.049815
+          },
+          "current": {
+            "cpuMsPerCycle": 51.20469,
+            "elapsedMsPerCycle": 75.81258
+          }
+        },
+        "rawSHA256": "7a44e61b7502aec669cd8f2e046b5086c71f299c3651acbc67a75663e76b2353"
+      }
+    },
+    "mainScreens": 358,
+    "byLanguage": {
+      "zh-Hans": 116,
+      "zh-Hant": 59,
+      "en": 65,
+      "ja": 59,
+      "ko": 59
+    },
+    "windows": 194,
+    "popovers": 164,
+    "heightLimit420": 64,
+    "highContrast": 14,
+    "reducedTransparency": 6,
+    "identifiedControlObservations": 3277,
+    "extraCompactScreens": 24,
+    "pairedAgainstBaseline": 16,
+    "comparedToFirstPass": {
+      "reviewed": {
+        "unchanged": 343,
+        "added": [
+          "settings-logs-en-dark-popover-short-expanded-exercise",
+          "settings-logs-en-light-short-expanded-exercise",
+          "settings-logs-ja-dark-popover-short-expanded-exercise",
+          "settings-logs-ja-light-short-expanded-exercise",
+          "settings-logs-ko-dark-popover-short-expanded-exercise",
+          "settings-logs-ko-light-short-expanded-exercise",
+          "settings-logs-zh-Hans-dark-popover-short-expanded-exercise",
+          "settings-logs-zh-Hans-light-short-expanded-exercise",
+          "settings-logs-zh-Hant-dark-popover-short-expanded-exercise",
+          "settings-logs-zh-Hant-light-short-expanded-exercise"
+        ],
+        "updated": [
+          "settings-logs-en-light-popover-exercise",
+          "settings-logs-ja-light-popover-exercise",
+          "settings-logs-ko-light-popover-exercise",
+          "settings-logs-zh-Hans-light-popover-exercise",
+          "settings-logs-zh-Hant-light-popover-exercise"
+        ]
+      },
+      "extra": {
+        "unchanged": 22,
+        "added": [],
+        "updated": [
+          "21-settings-logs-zh-Hant-light",
+          "22-settings-logs-en-dark"
+        ]
+      }
+    },
+    "standardPalette": {
+      "pairsChecked": 25,
+      "lowest": {
+        "pair": "status.paused.light.start",
+        "foreground": "#525C69",
+        "background": "#EAEDF2",
+        "ratio": 5.7843
+      }
+    },
+    "pngManifestSHA256": "23c3357290bf3e21090ea947d3720598d3157ea0a79575343a7e36361415eedd",
+    "gallerySHA256": "9fbaf8ec9bbd4fc0af52ca6d6b3a6f67ac612e9895975f65c6a55de767ff0107",
+    "flows": 380,
+    "actions": 2480,
+    "flowCases": {
+      "active": 20,
+      "keys": 20,
+      "language": 20,
+      "lifecycle": 20,
+      "first-lifecycle": 20,
+      "first": 20,
+      "first-keys": 20,
+      "first-refresh": 20,
+      "first-source-gone": 20,
+      "first-save-retry": 20,
+      "many": 20,
+      "many-200": 20,
+      "settings": 20,
+      "settings-logs": 20,
+      "about-update-ready": 20,
+      "retry-success": 20,
+      "long-error": 20,
+      "delayed-switch": 20,
+      "secure": 20
+    },
+    "actionTypes": {
+      "Pressed": 1180,
+      "Shortcut": 260,
+      "Search": 240,
+      "Language": 40,
+      "Reopened": 80,
+      "Editor": 680
+    },
+    "flowSHA256": "7b3fb97a3ba5dda2522bb6d96beeb64b974ab8c61a4cdf3daeda5f5888a53b3a",
+    "extractedPreviewLongListRegression": {
+      "scenarios": 40,
+      "arrowCommands": 1280,
+      "confirmations": 40,
+      "restoreAfterEscape": 40
+    },
+    "reopenedPreviewFootprintBytes": {
+      "window": {
+        "1": 30999656,
+        "10": 33244264,
+        "20": 32588904,
+        "30": 31982696,
+        "40": 32195688,
+        "50": 32261224,
+        "60": 32310376,
+        "70": 32359528,
+        "80": 32343144,
+        "90": 32392296,
+        "100": 32228456
+      },
+      "popover": {
+        "1": 29820008,
+        "10": 30295144,
+        "20": 30311528,
+        "30": 30327912,
+        "40": 29672552,
+        "50": 29705320,
+        "60": 29738088,
+        "70": 29312104,
+        "80": 29312104,
+        "90": 29328488,
+        "100": 29377640
+      }
+    },
+    "extractedPreviewExtendedFootprintBytes": {
+      "window": {
+        "1": 30508112,
+        "10": 33342544,
+        "20": 33408080,
+        "30": 32031824,
+        "40": 32146512,
+        "50": 31982672,
+        "60": 31638584,
+        "70": 31671352,
+        "80": 31687736,
+        "90": 31884344,
+        "100": 31736888,
+        "110": 31900728,
+        "120": 31687736,
+        "130": 31720504,
+        "140": 31933496,
+        "150": 31999032,
+        "160": 31867960,
+        "170": 31867960,
+        "180": 31949880,
+        "190": 31966264,
+        "200": 31999032,
+        "210": 31999032,
+        "220": 32162872,
+        "230": 32015416,
+        "240": 31818808,
+        "250": 31900728,
+        "260": 31949880,
+        "270": 32130104,
+        "280": 32146488,
+        "290": 31999032,
+        "300": 32162872,
+        "310": 32162872,
+        "320": 31966264,
+        "330": 32031800,
+        "340": 32130104,
+        "350": 32228408,
+        "360": 32244792,
+        "370": 32179256,
+        "380": 31343672,
+        "390": 31474744,
+        "400": 31491128,
+        "410": 31343672,
+        "420": 31343672,
+        "430": 31343672,
+        "440": 31343672,
+        "450": 32130104,
+        "460": 31982648,
+        "470": 31999032,
+        "480": 32195640,
+        "490": 32064568,
+        "500": 32064568
+      },
+      "popover": {
+        "1": 29934696,
+        "10": 30164072,
+        "20": 29164648,
+        "30": 29410408,
+        "40": 29410408,
+        "50": 29410408,
+        "60": 29213800,
+        "70": 29213800,
+        "80": 29246568,
+        "90": 29262952,
+        "100": 29279336,
+        "110": 29279336,
+        "120": 29131880,
+        "130": 29131880,
+        "140": 29148264,
+        "150": 29148264,
+        "160": 29164648,
+        "170": 29164648,
+        "180": 29181032,
+        "190": 29197416,
+        "200": 29213800,
+        "210": 29246568,
+        "220": 29246568,
+        "230": 29246568,
+        "240": 29246568,
+        "250": 29246568,
+        "260": 29279336,
+        "270": 29312104,
+        "280": 29312104,
+        "290": 29312104,
+        "300": 29312104,
+        "310": 29312104,
+        "320": 29328488,
+        "330": 29328488,
+        "340": 29328488,
+        "350": 29328488,
+        "360": 29328488,
+        "370": 29328488,
+        "380": 29328488,
+        "390": 29377640,
+        "400": 29377640,
+        "410": 29377640,
+        "420": 29377640,
+        "430": 29377640,
+        "440": 29377640,
+        "450": 29410408,
+        "460": 29410408,
+        "470": 29410408,
+        "480": 29410408,
+        "490": 29410408,
+        "500": 29410408
+      }
+    }
+  },
+  "referenceSourceFilesMatched": 77,
+  "sameSparkleExecutable": true,
+  "packages": {
+    "baseline": {
+      "main": {
+        "bytes": 5215120,
+        "sha256": "33e1c4ef5970b00ba9c2a3f147903ba7b00a10344fd081a031548787f212acc7",
+        "slices": [
+          "arm64",
+          "x86_64"
+        ]
+      },
+      "helper": {
+        "bytes": 5215120,
+        "sha256": "3dcb87f05397617cf21a6b48e6cd4cc0f9d9b290a01a32453c80303667ce6a0e",
+        "slices": [
+          "arm64",
+          "x86_64"
+        ]
+      },
+      "filesBytes": 14909395
+    },
+    "candidate": {
+      "main": {
+        "bytes": 2389360,
+        "sha256": "4cf5aeb8e1ca4a993ffb9285f58fd7ae3273f311e7571bcb21848a6cf4779a5e",
+        "slices": [
+          "arm64",
+          "x86_64"
+        ]
+      },
+      "helper": {
+        "bytes": 228672,
+        "sha256": "0857b4c709ec8eebd06e7513341b616151507b8298b727849ead444ee9d37f67",
+        "slices": [
+          "arm64",
+          "x86_64"
+        ]
+      },
+      "filesBytes": 7098946
+    },
+    "preview": {
+      "main": {
+        "bytes": 12601712,
+        "sha256": "78d92818caf93a3b6324ed67c5fd9cce7dc4b7235c5fa14d1907e2660f30087b",
+        "slices": [
+          "arm64",
+          "x86_64"
+        ]
+      },
+      "helper": {
+        "bytes": 66320,
+        "sha256": "64afc30db00b351b8e2ad48d6ab2091e5b4a1e6461493676fc369ebf50fc70fb",
+        "slices": [
+          "arm64",
+          "x86_64"
+        ]
+      },
+      "filesBytes": 17146810
+    }
+  },
+  "releaseMainAndDSYMUuids": [
+    "4BC98C6D-88B2-32D6-B663-F05D637815EA (x86_64)",
+    "9C5571A1-3CEF-3428-AEFB-A866993CC87B (arm64)"
+  ],
+  "previewArchiveSHA256": "504db86b2f9cd2959283e1e9d76637947a81efb9a111322fa26d1ea377cafcea",
+  "stableChecks": {
+    "scope": "300 simulated two-second ticks with 200 inputs and an unchanged, satisfied target, after startup",
+    "order": [
+      "configReads",
+      "fullCatalogScans",
+      "currentSourceSamples",
+      "secureSamples",
+      "diagnosticSnapshots",
+      "frontmostAppLookups"
+    ],
+    "baseline": [
+      1800,
+      1200,
+      1500,
+      1500,
+      1200,
+      300
+    ],
+    "candidate": [
+      300,
+      10,
+      300,
+      300,
+      300,
+      0
+    ],
+    "sameTurnEvents": 500,
+    "coalescedPolls": 1
+  },
+  "core": {
+    "rounds": 6,
+    "units": {
+      "panel": "microseconds/op, main thread CPU",
+      "storage": "microseconds/op, process CPU",
+      "diagnostics": "milliseconds/batch, process CPU"
+    },
+    "median": {
+      "baseline": {
+        "panel": {
+          "explicitText": {
+            "samples": 42,
+            "cpu": 12.037292,
+            "wall": 13.906125
+          },
+          "layout2": {
+            "samples": 42,
+            "cpu": 5094.127625,
+            "wall": 5385.549437
+          },
+          "layout200": {
+            "samples": 42,
+            "cpu": 5526.307313,
+            "wall": 5679.463625
+          },
+          "navigate2": {
+            "samples": 42,
+            "cpu": 3.880626,
+            "wall": 4.569
+          },
+          "navigate200": {
+            "samples": 42,
+            "cpu": 458.178335,
+            "wall": 494.85271
+          },
+          "refresh2": {
+            "samples": 42,
+            "cpu": 9.483458,
+            "wall": 10.666625
+          },
+          "refresh200": {
+            "samples": 42,
+            "cpu": 13.842209,
+            "wall": 14.387042
+          },
+          "sourceIcon": {
+            "samples": 42,
+            "cpu": 510.696533,
+            "wall": 532.54375
+          },
+          "systemText": {
+            "samples": 42,
+            "cpu": 14.702438,
+            "wall": 16.568062
+          },
+          "typing2": {
+            "samples": 42,
+            "cpu": 2.868375,
+            "wall": 3.299125
+          },
+          "typing200": {
+            "samples": 42,
+            "cpu": 319.305208,
+            "wall": 331.898608
+          }
+        },
+        "storage": {
+          "absentGUI": {
+            "samples": 42,
+            "cpu": 1.701,
+            "wall": 1.752584
+          },
+          "heldGUI": {
+            "samples": 42,
+            "cpu": 11.045,
+            "wall": 11.423959
+          },
+          "missing": {
+            "samples": 42,
+            "cpu": 7.527,
+            "wall": 7.861522
+          },
+          "read": {
+            "samples": 42,
+            "cpu": 24.408,
+            "wall": 25.575736
+          },
+          "toggle": {
+            "samples": 42,
+            "cpu": 277.425,
+            "wall": 354.985205
+          },
+          "unchanged": {
+            "samples": 42,
+            "cpu": 257.77,
+            "wall": 313.94958
+          }
+        },
+        "diagnostics": {
+          "append": {
+            "samples": 30,
+            "cpu": 61.532,
+            "wall": 68.383146
+          },
+          "prepare": {
+            "samples": 42,
+            "cpu": 56.3175,
+            "wall": 59.205833
+          },
+          "unchanged": {
+            "samples": 42,
+            "cpu": 5.688,
+            "wall": 5.945917
+          },
+          "firstPrepare": {
+            "samples": 6,
+            "cpu": 57.2715,
+            "wall": 60.166396
+          }
+        }
+      },
+      "candidate": {
+        "panel": {
+          "explicitText": {
+            "samples": 42,
+            "cpu": 0.047042,
+            "wall": 0.047229
+          },
+          "layout2": {
+            "samples": 42,
+            "cpu": 4241.0495,
+            "wall": 4388.322938
+          },
+          "layout200": {
+            "samples": 42,
+            "cpu": 5689.773438,
+            "wall": 5955.828188
+          },
+          "navigate2": {
+            "samples": 42,
+            "cpu": 0.39825,
+            "wall": 0.398584
+          },
+          "navigate200": {
+            "samples": 42,
+            "cpu": 0.472295,
+            "wall": 0.497705
+          },
+          "refresh2": {
+            "samples": 42,
+            "cpu": 7.412459,
+            "wall": 7.412917
+          },
+          "refresh200": {
+            "samples": 42,
+            "cpu": 9.013125,
+            "wall": 9.978208
+          },
+          "sourceIcon": {
+            "samples": 42,
+            "cpu": 7.955558,
+            "wall": 7.957983
+          },
+          "systemText": {
+            "samples": 42,
+            "cpu": 0.023459,
+            "wall": 0.023605
+          },
+          "typing2": {
+            "samples": 42,
+            "cpu": 1.702791,
+            "wall": 1.703041
+          },
+          "typing200": {
+            "samples": 42,
+            "cpu": 55.023958,
+            "wall": 62.248267
+          }
+        },
+        "storage": {
+          "absentGUI": {
+            "samples": 42,
+            "cpu": 1.5175,
+            "wall": 1.693688
+          },
+          "heldGUI": {
+            "samples": 42,
+            "cpu": 10.518,
+            "wall": 11.21873
+          },
+          "missing": {
+            "samples": 42,
+            "cpu": 2.124,
+            "wall": 2.457375
+          },
+          "read": {
+            "samples": 42,
+            "cpu": 15.4635,
+            "wall": 16.281611
+          },
+          "toggle": {
+            "samples": 42,
+            "cpu": 200.97,
+            "wall": 213.067915
+          },
+          "unchanged": {
+            "samples": 42,
+            "cpu": 41.865,
+            "wall": 44.794585
+          }
+        },
+        "diagnostics": {
+          "append": {
+            "samples": 30,
+            "cpu": 29.6305,
+            "wall": 32.731291
+          },
+          "prepare": {
+            "samples": 42,
+            "cpu": 0.0705,
+            "wall": 0.072375
+          },
+          "unchanged": {
+            "samples": 42,
+            "cpu": 3.6455,
+            "wall": 3.881521
+          },
+          "firstPrepare": {
+            "samples": 6,
+            "cpu": 57.6615,
+            "wall": 65.103313
+          }
+        }
+      }
+    },
+    "rawSHA256": "9960a69676595f3eab7303d951d3c5a02a8a8cf845fa30e12216b5a4bac45e38"
+  },
+  "pairedStatusFollowUp": {
+    "summary": {
+      "cpuMs": {
+        "baselineMedian": 19.708,
+        "candidateMedian": 19.853,
+        "medianPairDelta": 0.061,
+        "candidateFaster": 49,
+        "medianDeltaByFirst": {
+          "baseline": 0.3695,
+          "candidate": -0.3575
+        }
+      },
+      "elapsedMs": {
+        "baselineMedian": 72.8215,
+        "candidateMedian": 70.83567,
+        "medianPairDelta": -1.30562,
+        "candidateFaster": 53,
+        "medianDeltaByFirst": {
+          "baseline": 1.72467,
+          "candidate": -2.761545
+        }
+      }
+    },
+    "pairs": 100,
+    "scope": "One new status --json process per launch. GUI stopped, current target saved with automatic keeping paused, identical configuration in two disposable profiles, unchanged after measurement. Wall time includes invocation and status parsing.",
+    "rawSHA256": "f2dbf2989126f91c549d62c8c277af670043eea80354c1494f9e51e1b8d45ab8"
+  },
+  "pairedWindowFollowUp": {
+    "pairsPerSize": 48,
+    "summary": {
+      "2": {
+        "deferred": {
+          "baselineMedian": 23.0,
+          "candidateMedian": 21.8785,
+          "medianPairDelta": -0.895,
+          "candidateFaster": 34
+        },
+        "model": {
+          "baselineMedian": 0.5155,
+          "candidateMedian": 0.638,
+          "medianPairDelta": 0.1235,
+          "candidateFaster": 8
+        },
+        "openAndLayout": {
+          "baselineMedian": 60.49,
+          "candidateMedian": 59.7205,
+          "medianPairDelta": -0.857,
+          "candidateFaster": 30
+        },
+        "presentation": {
+          "baselineMedian": 83.4325,
+          "candidateMedian": 80.771,
+          "medianPairDelta": -1.9625,
+          "candidateFaster": 31
+        },
+        "snapshot": {
+          "baselineMedian": 5.7905,
+          "candidateMedian": 5.7255,
+          "medianPairDelta": -0.1015,
+          "candidateFaster": 29
+        },
+        "startup": {
+          "baselineMedian": 29.721,
+          "candidateMedian": 29.4975,
+          "medianPairDelta": -0.1885,
+          "candidateFaster": 24
+        },
+        "throughSnapshot": {
+          "baselineMedian": 120.0425,
+          "candidateMedian": 116.2505,
+          "medianPairDelta": -1.434,
+          "candidateFaster": 29
+        },
+        "childTotal": {
+          "baselineMedian": 121.6025,
+          "candidateMedian": 118.195,
+          "medianPairDelta": -1.5835,
+          "candidateFaster": 30
+        }
+      },
+      "200": {
+        "deferred": {
+          "baselineMedian": 34.696,
+          "candidateMedian": 33.2495,
+          "medianPairDelta": -1.263,
+          "candidateFaster": 32
+        },
+        "model": {
+          "baselineMedian": 0.799,
+          "candidateMedian": 0.8845,
+          "medianPairDelta": 0.0885,
+          "candidateFaster": 8
+        },
+        "openAndLayout": {
+          "baselineMedian": 72.65,
+          "candidateMedian": 72.839,
+          "medianPairDelta": -0.893,
+          "candidateFaster": 29
+        },
+        "presentation": {
+          "baselineMedian": 107.216,
+          "candidateMedian": 105.6685,
+          "medianPairDelta": -1.72,
+          "candidateFaster": 30
+        },
+        "snapshot": {
+          "baselineMedian": 11.06,
+          "candidateMedian": 10.439,
+          "medianPairDelta": -0.221,
+          "candidateFaster": 29
+        },
+        "startup": {
+          "baselineMedian": 29.6025,
+          "candidateMedian": 30.6705,
+          "medianPairDelta": 0.4565,
+          "candidateFaster": 15
+        },
+        "throughSnapshot": {
+          "baselineMedian": 148.176,
+          "candidateMedian": 148.1095,
+          "medianPairDelta": -1.7405,
+          "candidateFaster": 29
+        },
+        "childTotal": {
+          "baselineMedian": 150.5025,
+          "candidateMedian": 149.862,
+          "medianPairDelta": -0.959,
+          "candidateFaster": 28
+        }
+      }
+    },
+    "scope": "Additional per-process CPU timings in milliseconds. A fresh isolated home for each launch, one separate warmup per version and size. Counterbalance launch order and source count. Same optimized AppKit benchmark as the main interaction run. No screenshot output.",
+    "rawSHA256": "ba5adaa5cf7eabf50dfd5cb38dbcdf8a8287409a2ca53b492367f95359270a8e"
+  },
+  "nativeInteraction": {
+    "rounds": 4,
+    "windowSamplesPerVersionPerSize": 12,
+    "captureRunScreensPerVersion": 14,
+    "visibilityCheckpointsPerRun": 14,
+    "clippedCheckpoints": {
+      "baseline": [
+        [
+          "down-13",
+          "down-25",
+          "down-37",
+          "down-49",
+          "down-61",
+          "down-73",
+          "expand"
+        ],
+        [
+          "down-13",
+          "down-25",
+          "down-37",
+          "down-49",
+          "down-61",
+          "down-73",
+          "expand"
+        ],
+        [
+          "down-13",
+          "down-25",
+          "down-37",
+          "down-49",
+          "down-61",
+          "down-73",
+          "expand"
+        ],
+        [
+          "down-13",
+          "down-25",
+          "down-37",
+          "down-49",
+          "down-61",
+          "down-73",
+          "expand"
+        ]
+      ],
+      "candidate": [
+        [],
+        [],
+        [],
+        []
+      ]
+    },
+    "scope": "Optimized passive 200-source window. Includes field edits, local key equivalents, SwiftUI updates and displayIfNeeded. Visibility probes are outside timed blocks. Durations are CPU ms per action.",
+    "windowScope": "New process and passive NSWindow with in-memory services. Presentation covers creation of the host through deferred updates before cacheDisplay. CPU measurements exclude sleep time.",
+    "inputMedian": {
+      "baseline": {
+        "mainCPUms": {
+          "edit": 20.30108,
+          "down": 13.98025
+        },
+        "processCPUms": {
+          "edit": 20.45154,
+          "down": 14.16579
+        }
+      },
+      "candidate": {
+        "mainCPUms": {
+          "edit": 11.97085,
+          "down": 10.99952
+        },
+        "processCPUms": {
+          "edit": 12.10037,
+          "down": 11.17696
+        }
+      }
+    },
+    "windowMedian": {
+      "baseline": {
+        "2": {
+          "deferred": 29.405,
+          "model": 0.6635,
+          "openAndLayout": 80.166,
+          "presentation": 109.4205,
+          "snapshot": 6.9775,
+          "startup": 38.748,
+          "throughSnapshot": 155.205,
+          "childTotal": 159.842
+        },
+        "200": {
+          "deferred": 42.7185,
+          "model": 1.0315,
+          "openAndLayout": 101.4125,
+          "presentation": 142.489,
+          "snapshot": 12.936,
+          "startup": 37.835,
+          "throughSnapshot": 194.729,
+          "childTotal": 198.7095
+        }
+      },
+      "candidate": {
+        "2": {
+          "deferred": 28.904,
+          "model": 0.863,
+          "openAndLayout": 85.2515,
+          "presentation": 115.8035,
+          "snapshot": 6.823,
+          "startup": 41.2545,
+          "throughSnapshot": 163.976,
+          "childTotal": 167.4885
+        },
+        "200": {
+          "deferred": 41.7635,
+          "model": 0.945,
+          "openAndLayout": 107.3455,
+          "presentation": 150.1755,
+          "snapshot": 13.5405,
+          "startup": 39.864,
+          "throughSnapshot": 205.6825,
+          "childTotal": 209.937
+        }
+      }
+    },
+    "rawSHA256": "3a2adbd14df5f2c26fbfe536a04513ee4f51438e6ed88807107ea7cc34ce0adf"
+  },
+  "cpuMeasurementCalibration": {
+    "timebase": [
+      125,
+      3
+    ],
+    "samples": [
+      {
+        "getrusageCPUms": 150.106,
+        "procPidRusageCPUms": 150.08608,
+        "differencePct": -0.01327
+      },
+      {
+        "getrusageCPUms": 150.086,
+        "procPidRusageCPUms": 150.06796,
+        "differencePct": -0.01202
+      },
+      {
+        "getrusageCPUms": 150.064,
+        "procPidRusageCPUms": 150.05283,
+        "differencePct": -0.00744
+      }
+    ],
+    "scope": "Timing conversion check in a local CPU-only process, independent of the app."
+  },
+  "application": {
+    "order": [
+      "baseline",
+      "candidate",
+      "candidate",
+      "baseline",
+      "baseline",
+      "candidate",
+      "candidate",
+      "baseline"
+    ],
+    "rounds": 4,
+    "idleSecondsPerRound": 70.0,
+    "launchesPerRound": 5,
+    "median": {
+      "baseline": {
+        "statusCPUms": 12.9205,
+        "statusWallMs": 41.58848,
+        "helperStaleCPUms": 6.399,
+        "helperStaleWallMs": 8.70256,
+        "pickerCPUms": 132.076,
+        "list200CPUms": 171.952,
+        "pausedFirstEventMs": 114.71967,
+        "pausedCPUmsPerMin": 12.52886,
+        "pausedFootprintMiB": 13.75487,
+        "pausedRSSMiB": 65.48438,
+        "pausedSampleSeconds": 70.0101,
+        "pausedIdleWakeups": 0.0,
+        "pausedInterruptWakeups": 43.5,
+        "pausedBytesWritten": 4096.0,
+        "missing_sourceFirstEventMs": 191.93658,
+        "missing_sourceCPUmsPerMin": 23.38396,
+        "missing_sourceFootprintMiB": 13.70021,
+        "missing_sourceRSSMiB": 61.72657,
+        "missing_sourceSampleSeconds": 70.01084,
+        "missing_sourceIdleWakeups": 0.0,
+        "missing_sourceInterruptWakeups": 44.5,
+        "missing_sourceBytesWritten": 8192.0
+      },
+      "candidate": {
+        "statusCPUms": 13.2275,
+        "statusWallMs": 42.79098,
+        "helperStaleCPUms": 4.3655,
+        "helperStaleWallMs": 6.43877,
+        "pickerCPUms": 131.313,
+        "list200CPUms": 164.483,
+        "pausedFirstEventMs": 103.27127,
+        "pausedCPUmsPerMin": 8.6758,
+        "pausedFootprintMiB": 11.75476,
+        "pausedRSSMiB": 54.33203,
+        "pausedSampleSeconds": 70.01016,
+        "pausedIdleWakeups": 0.0,
+        "pausedInterruptWakeups": 40.5,
+        "pausedBytesWritten": 4096.0,
+        "missing_sourceFirstEventMs": 175.93733,
+        "missing_sourceCPUmsPerMin": 7.81039,
+        "missing_sourceFootprintMiB": 11.48131,
+        "missing_sourceRSSMiB": 65.35937,
+        "missing_sourceSampleSeconds": 70.01009,
+        "missing_sourceIdleWakeups": 0.0,
+        "missing_sourceInterruptWakeups": 40.0,
+        "missing_sourceBytesWritten": 8192.0
+      }
+    },
+    "rawSHA256": "2c06309461a0dc9cfa4ebbfcb6ced5a43853d3bc680f03e1bd742d2fd7e16ffa"
+  },
+  "limitations": [
+    "Local ad-hoc development builds. No production installation, signing or notarization.",
+    "No x86_64 execution or testing on older macOS. No real cross-app CJK focus switch, VoiceOver speech, login reboot or production updater run.",
+    "Native screenshots and UI interactions use in-memory fixtures. Background window colors are inactive. Measurements are local and subject to host load."
+  ]
+}

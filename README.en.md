@@ -31,7 +31,8 @@ KeyPin is a lightweight macOS menu bar utility that helps keep your preferred in
 ### Icon and Status Feedback
 
 - **The menu bar icon** shows the input source macOS is using. It falls back to a keyboard glyph when artwork is missing and dims when paused. Hover to see the status and available shortcut.
-- **A checkmark (✓)** identifies the pinned source. “Current” identifies the source macOS is using. Pausing removes the checkmark and shows your saved choice below the switch.
+- **The gold pin** marks your target. “Current” marks the source macOS is using. These can be on different rows during a switch. Pausing hides the pin and keeps your saved choice visible below the switch.
+- Search highlights matching text and shows the source ID when it explains a match. Closing the window or popover clears the search.
 - **Conflict backoff**: Repeated switching within one app temporarily pauses automatic keeping and shows a retry prompt, limiting input-source and focus contention. Persistent conflicts extend the pause; switching apps or explicitly retrying resumes keeping.
 
 For detailed panel mechanics, onboarding flows, and state definitions, see the [Interface and Behavior Reference](docs/behavior.md) (in Chinese).
@@ -146,7 +147,7 @@ For full command arguments, JSON schemas, error codes, and paths, see the [CLI a
   ~/Library/Application Support/KeyPin/config.json
   ```
 
-  This stores the target source ID, keeping state, language preference, and onboarding completion. File writes use cross-process locks and atomic file replacement.
+  This stores the target source ID, keeping state, language preference, and onboarding completion. KeyPin uses a cross-process lock and atomic replacement, preserving unknown settings from other versions. New settings directories use mode `0700`. Saved configurations and locks use `0600`. KeyPin leaves unreadable files and files larger than 64 KiB untouched so you can repair them and retry.
 
 ## Compatibility and Limitations
 
