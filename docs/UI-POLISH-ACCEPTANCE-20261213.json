@@ -1,0 +1,141 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-13",
+  "branch": "feat/keypin-ux-redesign",
+  "commit": "f8ac9096690c9d8959d544b684a47e68eee45113",
+  "package": "0.0.23 (24), Universal development build (ad hoc), no production update feed",
+  "environment": {
+    "macOS": "27.2.1",
+    "architecture": "arm64",
+    "xcode": "27.2",
+    "swift": "6.4.2"
+  },
+  "nativeXCTest": {
+    "total": 216,
+    "passed": 215,
+    "failed": 0,
+    "skipped": 1,
+    "skipReason": "DiagnosticsTests.testNativeSecureInputCyclePersistsStartAndEndWithSystemMetadata detected pre-existing system secure input"
+  },
+  "panelReview": {
+    "rendered": 309,
+    "visuallyReviewed": 309,
+    "accessibilityChecked": 309,
+    "window": 170,
+    "popover": 139,
+    "languages": {
+      "zh-Hans": 103,
+      "zh-Hant": 50,
+      "en": 56,
+      "ja": 50,
+      "ko": 50
+    },
+    "dark": 121,
+    "light": 182,
+    "reducedTransparency": 6,
+    "increasedContrast": 14,
+    "short": 54,
+    "modelTransitions": 9,
+    "pngManifestSHA256": "ae99c03ae69739912bbd115deed32cc88482cace49f05fa8cf6d17740c5171a8",
+    "identicalToFirstPass": 217,
+    "visuallyReviewedAgain": 82,
+    "newInFinalPass": 10,
+    "primaryControlBoundsChecked": true,
+    "overlapChecks": true
+  },
+  "additionalReview": {
+    "compactWindowStressCases": 16,
+    "sourceIconSpotChecks": 6,
+    "countsSeparateFromPanelReview": true
+  },
+  "controlFlows": {
+    "total": 280,
+    "passed": 280,
+    "failed": 0,
+    "actions": 1320,
+    "actionCounts": {
+      "Pressed": 960,
+      "Shortcut": 260,
+      "Search": 100
+    },
+    "scenarios": {
+      "active": 20,
+      "keys": 20,
+      "first": 20,
+      "first-keys": 20,
+      "first-refresh": 20,
+      "first-source-gone": 20,
+      "first-save-retry": 20,
+      "many": 20,
+      "settings": 20,
+      "about-update-ready": 20,
+      "retry-success": 20,
+      "long-error": 20,
+      "delayed-switch": 20,
+      "secure": 20
+    },
+    "languages": {
+      "zh-Hans": 56,
+      "zh-Hant": 56,
+      "en": 56,
+      "ja": 56,
+      "ko": 56
+    },
+    "popover": 140,
+    "dark": 140,
+    "reportSHA256": "eeb21a47aa7a7168c5590d6e34cb607f3578cb38095c9439ef74e4d2b507ecc3",
+    "method": "In-process accessibility presses, NSSearchField change notifications and NSWindow key equivalents in a debug preview with in-memory services"
+  },
+  "isolatedAppReplacement": {
+    "passed": true,
+    "macOS": "27.2.1",
+    "architecture": "arm64",
+    "previous": "0.0.22 (23)",
+    "candidate": "0.0.23 (24)",
+    "concurrentToggles": 6,
+    "migration": true,
+    "restart": true,
+    "launchd": true,
+    "guiObservedCLIPause": true,
+    "recoveryAfterRepair": true,
+    "secureInputObserved": true,
+    "secureApplyRejected": true
+  },
+  "runtime": {
+    "passed": true,
+    "macOS": "27.2.1",
+    "architecture": "arm64",
+    "cli": true,
+    "helperRejectedCLI": true,
+    "renderedLegacyWindows": 20
+  },
+  "distribution": {
+    "arm64CI": true,
+    "releasePreflight": 30,
+    "packagingScenarios": 17,
+    "distributionScenarios": 5,
+    "universalPackageVerified": true,
+    "universalPreviewVerified": true,
+    "sparkleDisposableKeySignatureAndTamperChecks": true,
+    "localizationsPerLanguage": 153,
+    "x86_64TestBuild": true,
+    "x86_64TestsExecuted": 0,
+    "rosettaUnavailable": true,
+    "previewArchiveSHA256": "ffe25dd0d9c04df5cebb0926808778f28231a877710f8c79d62c51399a8db52a",
+    "previewArchiveRechecked": true
+  },
+  "userFilesUnchanged": [
+    "installed executable",
+    "configuration",
+    "launch agent",
+    "CLI path (absent)"
+  ],
+  "temporaryTestJobRemoved": true,
+  "notVerified": [
+    "Live switching across applications and real CJK candidate windows",
+    "VoiceOver speech and navigation order",
+    "Login after logout or reboot",
+    "Production Sparkle update and relaunch of this branch",
+    "Intel and older macOS runtimes"
+  ]
+}
