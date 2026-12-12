@@ -32,6 +32,7 @@ def scenarios():
         yield "first-confirm", "zh-Hant", "light", "popover"
         yield "settings", "en", "light", "popover", "short", "--expanded"
         yield "settings-logs", "zh-Hans", "light", "popover", "--exercise"
+        yield "settings-logs", "en", "dark", "popover", "short", "--expanded", "--exercise"
         yield "about-update-available", "en", "dark"
         yield "long-error", "ja", "light", "short", "--expanded"
         yield "many-200", "en", "light"
@@ -85,6 +86,8 @@ def scenarios():
         yield "active", language, "light", "popover", "--query=ABC"
         yield "active", language, "light", "popover", "--query=demo.abc"
         yield "settings-logs", language, "light", "popover", "--exercise"
+        yield "settings-logs", language, "light", "short", "--expanded", "--exercise"
+        yield "settings-logs", language, "dark", "popover", "short", "--expanded", "--exercise"
         yield "artwork", language, "dark", "popover"
         yield "first-artwork", language, "light", "popover"
     for theme in ("light", "dark"):
@@ -211,6 +214,9 @@ def audit(case, name, output, width, height):
     if screen == "settings-logs":
         check("diagnostic-logs", "AXButton", "ui.diagnostic-logs")
         check("diagnostic-folder-error", "AXStaticText", value=localized["warn.diagnostic-logs"])
+        action = visible("diagnostic-logs")
+        error = visible("diagnostic-folder-error")
+        assert action[1] + action[3] <= error[1] + 1, f"{name}: log retry overlaps its error"
     if screen in ("about-update-ready", "about-update-available"):
         check("check-updates", "AXButton", "about.review" if screen.endswith("available") else "about.check")
         check("automatic-update-checks", "AXCheckBox", "about.automatic-checks", value="0")

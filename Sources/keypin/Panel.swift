@@ -110,15 +110,33 @@ struct Panel: View {
         } else {
             ViewThatFits(in: .vertical) {
                 content.fixedSize(horizontal: false, vertical: true)
-                PanelScroll(height: available) { content }
-                    .scrollIndicators(.visible)
-                    .accessibilityIdentifier("panel-overflow")
-                    .id(scrollIdentity)
+                if page == .settings && !model.showsOnboarding {
+                    ScrollViewReader { proxy in
+                        overflow.task(id: model.logFolder) {
+                            // The explanatory label is added below the action
+                            // after the directory request completes. Reveal
+                            // both on a short screen, after the new layout.
+                            guard model.logFolder == .failed else { return }
+                            await Task.yield()
+                            guard !Task.isCancelled, model.logFolder == .failed else { return }
+                            proxy.scrollTo(PreferencesView.logErrorID, anchor: .center)
+                        }
+                    }
+                } else {
+                    overflow
+                }
             }
             .frame(maxHeight: available)
             // Keep the adjacent fixed controls inside the hosting bounds.
             .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private var overflow: some View {
+        PanelScroll(height: available) { content }
+            .scrollIndicators(.visible)
+            .accessibilityIdentifier("panel-overflow")
+            .id(scrollIdentity)
     }
 
     @ViewBuilder private var shortcuts: some View {

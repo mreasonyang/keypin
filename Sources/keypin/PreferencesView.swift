@@ -2,10 +2,14 @@ import AppKit
 import SwiftUI
 
 struct PreferencesView: View {
+    static let logErrorID = "diagnostic-folder-error"
+
     @ObservedObject var model: AppModel
     @ObservedObject var updates: UpdateViewModel
     @Binding var showsHelp: Bool
     let showAbout: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.panelContrast) private var contrast
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
@@ -54,15 +58,23 @@ struct PreferencesView: View {
                                             set: model.setDiagnosticMetadataEnabled))
                 InsetDivider()
                 navigation(icon: .logs, title: L10n.text("ui.diagnostic-logs"),
-                           caption: L10n.text("ui.logs-retention"), accessory: "arrow.up.forward", id: "diagnostic-logs",
+                           caption: L10n.text("ui.logs-retention"),
+                           accessory: model.logFolder == .failed ? "arrow.clockwise" : "arrow.up.forward", id: "diagnostic-logs",
                            busy: model.logFolder == .opening, action: model.openDiagnosticLogs)
-                    .help(L10n.text("ui.diagnostic-logs-help"))
-                    .accessibilityHint(L10n.text("ui.diagnostic-logs-help"))
+                    .help(L10n.text(model.logFolder == .failed ? "ui.retry" : "ui.diagnostic-logs-help"))
+                    .accessibilityHint(L10n.text(model.logFolder == .failed ? "ui.retry" : "ui.diagnostic-logs-help"))
                 if model.logFolder == .failed {
-                    Label(L10n.text("warn.diagnostic-logs"), systemImage: "exclamationmark.triangle")
-                        .secondaryLabel()
-                        .padding(.horizontal, 10).padding(.bottom, 8)
-                        .accessibilityIdentifier("diagnostic-folder-error")
+                    let paint = PinTone.attention.palette(scheme)
+                    Label(L10n.text("warn.diagnostic-logs"), systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(contrast == .increased ? Color.primary : paint.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(9)
+                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(paint.start))
+                        .padding(.horizontal, 5).padding(.bottom, 5)
+                        .accessibilityIdentifier(Self.logErrorID)
+                        .id(Self.logErrorID)
                 }
             }
 

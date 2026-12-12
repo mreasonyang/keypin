@@ -26,6 +26,8 @@ for language, theme, popover, flow in product(languages, ("light", "dark"), (Fal
         args_for_panel.append("popover")
     if flow in ("long-error", "first-save-retry", "many"):
         args_for_panel.append("short")
+    if flow == "settings-logs":
+        args_for_panel += ["short", "--expanded"]
     name = "-".join(args_for_panel)
     result = subprocess.run([contents / "MacOS/keypin", "preview", *args_for_panel, "--walkthrough"],
                             text=True, capture_output=True, timeout=25)

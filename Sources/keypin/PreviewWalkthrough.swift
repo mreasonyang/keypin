@@ -29,6 +29,13 @@ struct PreviewWalkthrough {
         return PreviewAccessibility.descendants(of: view).first { $0.accessibilityIdentifier?() == id }
     }
 
+    private func fullyVisible(_ id: String) -> Bool {
+        guard let view = controller.previewContentView, let window = view.window,
+              let item = control(id) as? NSAccessibilityElementProtocol else { return false }
+        let local = view.convert(window.convertFromScreen(item.accessibilityFrame()), from: nil)
+        return !local.isEmpty && view.bounds.insetBy(dx: -1, dy: -1).contains(local)
+    }
+
     private func press(_ id: String) async throws {
         try await expect("Missing or disabled \(id)") { control(id)?.isAccessibilityEnabled?() == true }
         guard control(id)?.accessibilityPerformPress?() == true else { throw Failure("Could not press \(id)") }
@@ -224,8 +231,8 @@ struct PreviewWalkthrough {
             }
         case "settings-logs":
             try await press("diagnostic-logs")
-            try await expect("Log folder error was not exposed") {
-                control("diagnostic-folder-error") != nil && model.logFolder == .failed
+            try await expect("The log folder error and retry action must be visible together") {
+                model.logFolder == .failed && fullyVisible(PreferencesView.logErrorID) && fullyVisible("diagnostic-logs")
             }
             try await press("diagnostic-logs")
             try await expect("Retry did not clear the log folder error") {
