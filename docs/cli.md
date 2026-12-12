@@ -34,7 +34,9 @@ keypin uninstall
 keypin help
 ```
 
-不带参数等同于 `status`。`pause`、`resume`、`toggle` 只修改保存的保持意图，保留目标、语言和配置完成状态；`toggle` 在同一配置事务内完成读取和修改。启用前校验目标，目标缺失或不可用时拒绝修改。`pause` 不执行输入法切换。
+不带参数等同于 `status`。`pause`、`resume`、`toggle` 只修改保存的保持意图，保留目标、语言和配置完成状态。`pause` 不执行输入法切换。启用时，KeyPin 会在配置写锁外向系统查询目标。提交时重新读取最新设置，目标已变更就重新校验，最多查询三次。目标缺失、不可用或持续变动时不会启用保持。
+
+`toggle` 在同一配置事务内读取最新开关并将其反转。它会在写入前探测 GUI 实例，探测失败时返回 `runtime_unavailable` 并保留原配置。若调用方在等待响应时超时，请先查询 `status` 确认结果，或使用 `pause`、`resume` 指定希望达到的状态。
 
 这三个命令不会启动 GUI。已有应用通过配置通知响应；如果应用未运行，`resume` 仍可成功保存 `enabled=true`，但返回 `running=false`、`state=stopped`。需要启动时显式执行 `keypin open`，或使用登录启动。
 

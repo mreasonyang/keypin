@@ -95,16 +95,23 @@ struct AutomationServices {
 struct Automation {
     let services: AutomationServices
 
-    func status(config: Config? = nil) throws -> AutomationStatus {
+    /// Leave the transaction before asking the system for the source. A cold
+    /// TIS lookup can otherwise consume another writer's entire lock budget.
+    private struct UncheckedTarget: Error { let id: String? }
+
+    private func isRunning() throws -> Bool {
+        do { return try services.running() }
+        catch { throw AutomationFailure(code: "runtime_unavailable", message: "Unable to inspect the running application.") }
+    }
+
+    func status(config: Config? = nil, running: Bool? = nil) throws -> AutomationStatus {
         let config = try config ?? readConfig()
         let current = services.current()
         let target = config.sourceID.map { id in
             let source = services.choice(id)
             return AutomationTarget(id: id, name: source?.name, available: source != nil)
         }
-        let running: Bool
-        do { running = try services.running() }
-        catch { throw AutomationFailure(code: "runtime_unavailable", message: "Unable to inspect the running application.") }
+        let running = try running ?? isRunning()
         let state = RuntimeState.resolve(config: config, currentID: current.id,
                                          targetAvailable: target?.available == true,
                                          secureInput: services.secureInput(), isRunning: running)
@@ -117,12 +124,32 @@ struct Automation {
     /// Enabling never launches another process or switches the input source in this process.
     func setKeeping(_ command: CLIRequest.Command) throws -> AutomationStatus {
         precondition(command == .pause || command == .resume || command == .toggle)
-        let config = try editConfig { config in
-            let enabled = command == .toggle ? !config.enabled : command == .resume
-            if enabled { try requireTarget(config.sourceID) }
-            config.enabled = enabled
+        // Unlike pause and resume, a toggle is not idempotent. Resolve the
+        // only fallible part of its status snapshot before committing the edit.
+        let running = command == .toggle ? try isRunning() : nil
+        var checked: (id: String?, validation: Result<Void, Error>)?
+        var lookups = 0
+        while true {
+            do {
+                let config = try editConfig { config in
+                    // Recompute toggle under the lock. An intervening edit can
+                    // change either the user's intent or the target to validate.
+                    let enabled = command == .toggle ? !config.enabled : command == .resume
+                    if enabled {
+                        guard let checked, checked.id == config.sourceID else {
+                            guard lookups < 3 else { throw POSIXError(.EAGAIN) }
+                            throw UncheckedTarget(id: config.sourceID)
+                        }
+                        try checked.validation.get()
+                    }
+                    config.enabled = enabled
+                }
+                return try status(config: config, running: running)
+            } catch let target as UncheckedTarget {
+                lookups += 1
+                checked = (target.id, Result { try requireTarget(target.id) })
+            }
         }
-        return try status(config: config)
     }
 
     func readConfig() throws -> Config {
@@ -132,6 +159,7 @@ struct Automation {
 
     func editConfig(_ edit: (inout Config) throws -> Void) throws -> Config {
         do { return try services.update(edit) }
+        catch let target as UncheckedTarget { throw target }
         catch let failure as AutomationFailure { throw failure }
         catch is DecodingError {
             throw AutomationFailure(code: "invalid_config", message: "Unable to read the configuration. The file has not been changed.")

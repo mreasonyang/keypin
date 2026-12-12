@@ -17,6 +17,11 @@ import time
 import uuid
 
 
+CLI_COMMANDS = {"status", "list", "resume", "pause", "toggle", "apply"}
+ERROR_CODES = {"invalid_config", "config_write_failed", "missing_source", "no_target",
+               "runtime_unavailable", "operation_failed", "secure_input"}
+
+
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
@@ -24,8 +29,20 @@ def require(condition, message):
 
 def run(*args, env=None, expected=0):
     result = subprocess.run(args, env=env, capture_output=True, timeout=20)
-    # Never print system metadata, paths from diagnostics, or raw command output.
-    require(result.returncode == expected, f"{Path(args[0]).name} returned {result.returncode}, expected {expected}")
+    if result.returncode != expected:
+        # Report only known commands and error codes, never system metadata,
+        # paths from diagnostics, identifiers or the raw response.
+        label = Path(args[0]).name
+        detail = ""
+        if "--json" in args and args[1] in CLI_COMMANDS:
+            label += f" {args[1]}"
+            try:
+                code = json.loads(result.stdout)["error"]["code"]
+                if isinstance(code, str) and code in ERROR_CODES:
+                    detail = f" ({code})"
+            except (ValueError, KeyError, TypeError):
+                pass
+        raise RuntimeError(f"{label} returned {result.returncode}, expected {expected}{detail}")
     return result.stdout
 
 
@@ -56,7 +73,7 @@ class Profile:
             path.parent.mkdir(parents=True, exist_ok=True)
 
     def cli(self, command="status", error=None):
-        require(command in {"status", "list", "resume", "pause", "toggle", "apply"}, "Unsafe test command")
+        require(command in CLI_COMMANDS, "Unsafe test command")
         reply = json.loads(run(self.binary, command, "--json", env=self.env, expected=1 if error else 0))
         require(reply["schemaVersion"] == 1 and reply["command"] == command, "Invalid JSON response")
         require(reply["ok"] == (error is None), f"Inconsistent status for {command}")
@@ -115,9 +132,21 @@ class Profile:
         self.write(current, False)
         require(self.cli("resume")["enabled"] and not self.cli("pause")["enabled"], "Pause/resume failed")
         saved = self.config.read_bytes()
+        # An unreadable instance marker must not turn a failed toggle into
+        # a committed change. A caller could otherwise retry and undo it.
+        marker = self.config.with_name("gui.lock")
+        marker.mkdir()
+        try:
+            self.cli("toggle", error="runtime_unavailable")
+            require(self.config.read_bytes() == saved, "Failed toggle changed the configuration")
+        finally:
+            marker.rmdir()
         with ThreadPoolExecutor(max_workers=6) as pool:
             for batch in range(toggle_batches):
-                results = list(pool.map(self.cli, ["toggle"] * 6))
+                try:
+                    results = list(pool.map(self.cli, ["toggle"] * 6))
+                except RuntimeError as error:
+                    raise RuntimeError(f"Concurrent edit batch {batch + 1}: {error}") from None
                 require(sum(r["enabled"] for r in results) == 3 and all(not r["running"] for r in results)
                         and self.config.read_bytes() == saved,
                         f"Concurrent edits lost state or started the GUI in batch {batch + 1}")
@@ -316,7 +345,7 @@ def main():
                       "writersPerBatch": 6,
                       "migration": True, "restart": True, "launchd": args.launchd,
                       "privateFiles": True, "preservedUnknownFields": True, "idempotentSave": True,
-                      "oversizedConfigPreserved": True,
+                      "oversizedConfigPreserved": True, "failedTogglePreserved": True,
                       "guiObservedCLIPause": True, "recoveryAfterRepair": True,
                       "secureInputObserved": secure, "secureApplyRejected": True if args.secure_apply else None}))
 

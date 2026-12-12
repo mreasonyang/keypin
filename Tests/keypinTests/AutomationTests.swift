@@ -92,6 +92,85 @@ final class AutomationTests: XCTestCase {
         XCTAssertEqual(try ConfigStore.loadChecked(from: directory).sourceID, "missing")
     }
 
+    func testInputSourceLookupDoesNotBlockOtherWritersOrUndoTheirChanges() throws {
+        try write(enabled: false)
+        var services = makeAutomation().services
+        let lookup = services.choice
+        var edited = false
+        services.choice = { id in
+            if !edited {
+                edited = true
+                do {
+                    try ConfigStore.mutate(in: self.directory, wait: .milliseconds(0)) {
+                        $0.enabled = true
+                        $0.language = "ko"
+                    }
+                } catch { XCTFail("System lookup blocked a concurrent edit: \(error)") }
+            }
+            return lookup(id)
+        }
+        let status = try Automation(services: services).setKeeping(.toggle)
+        XCTAssertTrue(edited)
+        XCTAssertFalse(status.enabled, "Toggle the latest state, even if it changed during lookup")
+        XCTAssertEqual(try ConfigStore.loadChecked(from: directory),
+                       Config(sourceID: "abc", enabled: false, language: "ko", onboardingCompleted: true))
+    }
+
+    func testResumeRevalidatesTargetReplacedDuringLookup() throws {
+        try write(enabled: false)
+        var services = makeAutomation().services
+        let lookup = services.choice
+        var lookedUp: [String] = []
+        services.choice = { id in
+            lookedUp.append(id)
+            if lookedUp.count == 1 {
+                do {
+                    try ConfigStore.mutate(in: self.directory, wait: .milliseconds(0)) { $0.sourceID = "missing" }
+                } catch { XCTFail("Concurrent target change failed: \(error)") }
+            }
+            return lookup(id)
+        }
+        XCTAssertThrowsError(try Automation(services: services).setKeeping(.resume)) {
+            XCTAssertEqual(($0 as? AutomationFailure)?.code, "missing_source")
+        }
+        XCTAssertEqual(lookedUp, ["abc", "missing"])
+        XCTAssertEqual(try ConfigStore.loadChecked(from: directory),
+                       Config(sourceID: "missing", enabled: false, language: "ja", onboardingCompleted: true))
+    }
+
+    func testRepeatedTargetChangesFailWithoutEnablingAnUncheckedTarget() throws {
+        try write(enabled: false)
+        var services = makeAutomation().services
+        var count = 0
+        services.choice = { id in
+            count += 1
+            if count <= 4 {
+                do {
+                    try ConfigStore.mutate(in: self.directory, wait: .milliseconds(0)) { $0.sourceID = "other-\(count)" }
+                } catch { XCTFail("Concurrent target edit failed: \(error)") }
+            }
+            return InputChoice(id: id, name: id)
+        }
+        XCTAssertThrowsError(try Automation(services: services).setKeeping(.resume)) {
+            XCTAssertEqual(($0 as? AutomationFailure)?.code, "config_write_failed")
+        }
+        XCTAssertEqual(count, 3, "Bound the number of retries when the target keeps changing")
+        let saved = try ConfigStore.loadChecked(from: directory)
+        XCTAssertFalse(saved.enabled)
+        XCTAssertEqual(saved.sourceID, "other-3")
+    }
+
+    func testRuntimeProbeFailureCannotCommitAToggleThatWillBeRetried() throws {
+        try write(enabled: false)
+        var services = makeAutomation().services
+        services.running = { throw POSIXError(.EIO) }
+        XCTAssertThrowsError(try Automation(services: services).setKeeping(.toggle)) {
+            XCTAssertEqual(($0 as? AutomationFailure)?.code, "runtime_unavailable")
+        }
+        XCTAssertFalse(try ConfigStore.loadChecked(from: directory).enabled)
+        XCTAssertTrue(try makeAutomation().setKeeping(.toggle).enabled)
+    }
+
     func testConcurrentTogglesAreAtomicAndRetainOtherFields() throws {
         try write(enabled: false)
         let automation = makeAutomation()
