@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-13",
+  "branch": "feat/keypin-ux-redesign",
+  "commit": "278caa413b99c1af6c92f549f231acffc4a519f4",
+  "package": "Universal development build (ad hoc), no production update feed",
+  "environment": {
+    "macOS": "27.2.1",
+    "architecture": "arm64",
+    "xcode": "27.2",
+    "swift": "6.4.2"
+  },
+  "nativeXCTest": {
+    "total": 211,
+    "passed": 210,
+    "failed": 0,
+    "skipped": 1,
+    "skipReason": "DiagnosticsTests.testNativeSecureInputCyclePersistsStartAndEndWithSystemMetadata detected existing system secure input"
+  },
+  "panelReview": {
+    "rendered": 215,
+    "visuallyReviewed": 215,
+    "accessibilityChecked": 215,
+    "window": 156,
+    "popover": 59,
+    "languages": {
+      "zh-Hans": 73,
+      "zh-Hant": 34,
+      "en": 40,
+      "ja": 34,
+      "ko": 34
+    },
+    "short": 44,
+    "modelTransitions": 9,
+    "pngManifestSHA256": "31fb847f038673501937c6107317e868b325c1ee78c086e27a6577917340ff64",
+    "identicalPNGsAfterAccessibilityFix": true
+  },
+  "isolatedAppReplacement": {
+    "passed": true,
+    "macOS": "27.2.1",
+    "architecture": "arm64",
+    "previous": "0.0.22 (23)",
+    "candidate": "0.0.23 (24)",
+    "concurrentToggles": 6,
+    "migration": true,
+    "restart": true,
+    "launchd": true,
+    "guiObservedCLIPause": true,
+    "recoveryAfterRepair": true,
+    "secureInputObserved": true,
+    "secureApplyRejected": true
+  },
+  "runtime": {
+    "passed": true,
+    "macOS": "27.2.1",
+    "architecture": "arm64",
+    "cli": true,
+    "helperRejectedCLI": true,
+    "renderedLegacyWindows": 20
+  },
+  "distribution": {
+    "arm64CI": true,
+    "universalPackageVerified": true,
+    "universalPreviewVerified": true,
+    "sparkleDisposableKeySignatureAndTamperChecks": true,
+    "localizationsPerLanguage": 149,
+    "x86_64TestBuild": true,
+    "x86_64TestsExecuted": 0,
+    "rosettaUnavailable": true
+  },
+  "userFilesUnchanged": [
+    "installed executable",
+    "configuration",
+    "launch agent",
+    "CLI executable content"
+  ],
+  "temporaryTestJobRemoved": true,
+  "notVerified": [
+    "Live switching across applications and real CJK candidate windows",
+    "VoiceOver speech and navigation order",
+    "Login after logout or reboot",
+    "Production Sparkle update and relaunch of this branch",
+    "Intel and older macOS runtimes"
+  ]
+}
