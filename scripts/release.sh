@@ -66,7 +66,7 @@ receipt = {
     "schemaVersion": 1,
     "tag": os.environ["RELEASE_TAG"],
     "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-    "version": info["CFBundleShortVersionString"],
+    "version": info.get("KeyPinBetaVersion", info["CFBundleShortVersionString"]),
     "build": info["CFBundleVersion"],
     "architecture": "universal",
     "architectures": ["arm64", "x86_64"],

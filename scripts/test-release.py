@@ -27,10 +27,53 @@ def rejects(action, expected):
 info = {"CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "16"}
 preflight.validate_tag("v1.2.3", info)
 checks += 1
-for tag in ("main", "v1.2.3-rc1", "v01.2.3", "v1.2.3\n", "v1.2.3;echo test"):
-    rejects(lambda: preflight.validate_tag(tag, info), "exact stable version")
+beta_tag = "v1.2.3-beta.1"
+beta_info = dict(info, KeyPinBetaVersion=beta_tag[1:])
+preflight.validate_tag(beta_tag, beta_info)
+checks += 1
+for tag in ("main", "v1.2.3-rc1", "v01.2.3", "v1.2.3\n", "v1.2.3;echo test",
+            "v1.2.3-beta.0", "v1.2.3-beta.01", "v1.2.3-beta.1.2"):
+    rejects(lambda: preflight.validate_tag(tag, info), "exact stable or beta version")
 rejects(lambda: preflight.validate_tag("v1.2.4", info), "does not match")
 rejects(lambda: preflight.validate_tag("v1.2.3", dict(info, CFBundleVersion="0")), "positive integer")
+rejects(lambda: preflight.validate_tag(beta_tag, info), "KeyPinBetaVersion")
+rejects(lambda: preflight.validate_tag("v1.2.3", beta_info), "KeyPinBetaVersion")
+rejects(lambda: preflight.validate_tag("v1.2.3-beta.2", beta_info), "KeyPinBetaVersion")
+rejects(lambda: preflight.validate_tag(beta_tag, dict(beta_info, CFBundleShortVersionString="1.2.4")),
+        "CFBundleShortVersionString")
+with tempfile.TemporaryDirectory(prefix="keypin-release-git-fixtures-") as directory:
+    git_repo = Path(directory)
+
+    def git(*parts, env=None):
+        return subprocess.check_output(["git", *parts], cwd=git_repo, env=env, text=True).strip()
+
+    git("init", "--quiet", "--initial-branch=main")
+    env = dict(os.environ, GIT_AUTHOR_NAME="Test", GIT_AUTHOR_EMAIL="test@example.invalid",
+               GIT_COMMITTER_NAME="Test", GIT_COMMITTER_EMAIL="test@example.invalid")
+    tree = subprocess.check_output(["git", "mktree"], cwd=git_repo, input="", text=True).strip()
+    stable = git("commit-tree", tree, "-m", "Stable", env=env)
+    beta = git("commit-tree", tree, "-p", stable, "-m", "Beta", env=env)
+    beta_branch = f"refs/remotes/origin/release/beta/{beta_tag}"
+    git("update-ref", "refs/remotes/origin/main", stable)
+    git("update-ref", "refs/heads/main", stable)
+    git("update-ref", "refs/tags/v1.2.3", stable)
+    preflight.validate_checkout("v1.2.3", git_repo)
+    git("update-ref", "refs/heads/main", beta)
+    git("update-ref", f"refs/tags/{beta_tag}", beta)
+    git("update-ref", beta_branch, beta)
+    preflight.validate_checkout(beta_tag, git_repo)
+    checks += 2
+    git("update-ref", beta_branch, stable)
+    rejects(lambda: preflight.validate_checkout(beta_tag, git_repo), "remote release branch")
+    rejects(lambda: preflight.validate_checkout("v1.2.3", git_repo), "exact requested tag")
+    git("update-ref", "refs/tags/v1.2.4", beta)
+    try:
+        preflight.validate_checkout("v1.2.4", git_repo)
+    except subprocess.CalledProcessError as error:
+        assert error.returncode == 1
+    else:
+        raise AssertionError("Stable tag accepted outside origin/main")
+    checks += 1
 rejects(lambda: preflight.validate_credentials({}), "Missing required")
 # Deliberately synthetic fixtures, never read from a user's environment or Keychain.
 fake = {name: "fixture" for name in preflight.SECRET_NAMES}
@@ -74,7 +117,8 @@ with tempfile.TemporaryDirectory(prefix="keypin-cleanup-fixture-") as directory:
 # Real release command must refuse local use before touching any credentials.
 env = {name: value for name, value in os.environ.items() if name not in (*preflight.SECRET_NAMES, "SPARKLE_PUBLIC_KEY", "GITHUB_ACTIONS", "GITHUB_REPOSITORY")}
 with (root / "packaging/Info.plist").open("rb") as stream:
-    version = plistlib.load(stream)["CFBundleShortVersionString"]
+    actual = plistlib.load(stream)
+    version = actual.get("KeyPinBetaVersion", actual["CFBundleShortVersionString"])
 result = subprocess.run(["bash", str(root / "scripts/release.sh"), "--tag", "v" + version], env=env, capture_output=True, text=True)
 assert result.returncode != 0 and "restricted" in result.stderr, result.stderr
 checks += 1

@@ -14,7 +14,8 @@ struct AppBuildInfo: Sendable {
     }
 
     init(bundle: Bundle) {
-        version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        version = (bundle.object(forInfoDictionaryKey: "KeyPinBetaVersion") as? String)
+            ?? (bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
         build = (bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String).flatMap(Int.init)
         minimumSystemVersion = bundle.object(forInfoDictionaryKey: "LSMinimumSystemVersion") as? String ?? "13.0"
     }

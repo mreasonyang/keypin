@@ -105,6 +105,12 @@ Universal 新版已完成 [0.0.17 → 0.0.18 的正式远程升级及双架构�
 发布升级验收应使用真实公开的旧、新版本。修改本地版本元数据生成的测试基线仅可作为补充安装检查，不能代替正式远程升级验收。后续产品数据迁移及其他系统环境仍需对应验证；核心输入法、中文候选和跨 App 焦点验收按产品自身要求执行。
 
 
+## 公开 Beta
+
+- 在独立的 `release/beta/vX.Y.Z-beta.N` 分支上保留要发布的代码。将 `CFBundleShortVersionString` 设置为数字版本 `X.Y.Z`，新增 `KeyPinBetaVersion` 为 `X.Y.Z-beta.N`，并使 `CFBundleVersion` 高于正式版和已占用的 Beta 构建号。后续正式版删除 `KeyPinBetaVersion` 并继续递增构建号。
+- 推送该分支，在该分支上运行 CI。推送指向分支顶端的同名标签 `vX.Y.Z-beta.N`，由 Release Actions 执行同样的 Universal 构建、签名、公证、安装包验证和草稿回读。验收下载的 DMG 和 ZIP 后，用 `gh release edit vX.Y.Z-beta.N --draft=false --prerelease --latest=false` 公开原草稿。
+- Beta 通过标签页面手动下载。签名 Beta appcast 只随该标签分发，应用内 Sparkle 继续访问正式 `latest` feed，可接收构建号更高的后续正式版。公开后复核匿名下载、正式 `latest` 与 appcast，并保持官网和 Homebrew 正式下载指向稳定版。
+
 ## Homebrew 分发
 
 [mreasonyang/homebrew-taps](https://github.com/mreasonyang/homebrew-taps) 中的 `Casks/keypin.rb` 提供 `brew install --cask mreasonyang/taps/keypin`，复用正式发布的 Universal DMG，并固定版本和 SHA-256；同时链接应用内 CLI 为 `keypin`，不主动修改输入法或注册登录启动。

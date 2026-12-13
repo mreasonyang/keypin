@@ -12,6 +12,7 @@ feed, archive, tag, plist = sys.argv[1:]
 namespace = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 with open(plist, "rb") as stream:
     info = plistlib.load(stream)
+assert tag == "v" + info.get("KeyPinBetaVersion", info["CFBundleShortVersionString"])
 items = ET.parse(feed).findall("./channel/item")
 assert len(items) == 1, "Expected one release in this appcast"
 item = items[0]
@@ -29,7 +30,7 @@ with zipfile.ZipFile(archive) as package:
     archive_architectures = architectures(package.read(executable))
 hardware = item.findtext(namespace + "hardwareRequirements")
 assert hardware == ("arm64" if archive_architectures == frozenset(("arm64",)) else None), "Appcast hardware restriction differs from the actual executable"
-assert Path(archive).name == f"KeyPin-{info['CFBundleShortVersionString']}-{label(archive_architectures)}.zip", "Archive filename differs from its executable architectures"
+assert Path(archive).name == f"KeyPin-{tag[1:]}-{label(archive_architectures)}.zip", "Archive filename differs from its release version or executable architectures"
 enclosure = item.find("enclosure")
 assert enclosure is not None
 assert enclosure.get("url") == f"https://github.com/mreasonyang/keypin/releases/download/{tag}/{Path(archive).name}"

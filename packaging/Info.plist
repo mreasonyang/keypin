@@ -25,9 +25,11 @@
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.0.23</string>
+    <string>0.0.24</string>
+    <key>KeyPinBetaVersion</key>
+    <string>0.0.24-beta.1</string>
     <key>CFBundleVersion</key>
-    <string>24</string>
+    <string>25</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>

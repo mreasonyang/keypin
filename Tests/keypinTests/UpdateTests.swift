@@ -21,6 +21,7 @@ final class UpdateTests: XCTestCase {
         }
         for feed in [nil, "", "http://github.com/mreasonyang/keypin/releases/latest/download/appcast.xml",
                      "https://github.com/other/keypin/releases/latest/download/appcast.xml",
+                     "https://github.com/mreasonyang/keypin/releases/download/v0.0.24-beta.1/appcast.xml",
                      UpdateConfiguration.releaseFeed + "?override=1"] {
             XCTAssertNil(UpdateConfiguration(feed: feed, publicKey: publicKey,
                                              bundleIdentifier: "app.keypin", isApplicationBundle: true))
