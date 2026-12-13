@@ -277,7 +277,9 @@ final class ConfigTests: XCTestCase {
         let iterations = Int(CommandLine.arguments[2])!
         do {
             for _ in 0..<iterations {
-                try ConfigStore.mutate(in: directory) { config in
+                // This worker deliberately holds the lock across a sleep on
+                // each edit. The busy-lock test covers the production deadline.
+                try ConfigStore.mutate(in: directory, wait: .seconds(8)) { config in
                     let count = Int(config.sourceID ?? "0")!
                     usleep(2_000) // Widen the race window while the transaction owns the lock.
                     config.sourceID = String(count + 1)

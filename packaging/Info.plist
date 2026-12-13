@@ -27,9 +27,9 @@
     <key>CFBundleShortVersionString</key>
     <string>0.0.24</string>
     <key>KeyPinBetaVersion</key>
-    <string>0.0.24-beta.1</string>
+    <string>0.0.24-beta.2</string>
     <key>CFBundleVersion</key>
-    <string>25</string>
+    <string>26</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
     <key>LSMinimumSystemVersion</key>
